@@ -221,9 +221,3 @@ La racha mide **constancia saludable**, nunca perfeccionismo tóxico:
 - `GET /wellness/summary`, `POST /wellness/sleep-checkin`, `POST /wellness/curfew-action` (`reschedule_sleep` | `activate_emergency`)
 
 ---
-
-## 7. Guía de Arranque para el Siguiente Chat (Fase 2: Implementación)
-
-Al abrir un **chat nuevo** en esta carpeta (`microplan`), inicia con un mensaje breve como:
-
-> *"Lee `MICROPLAN_CONTEXT.md` y el diseño en Figma (`https://www.figma.com/design/VvHfj5jf1xazxJMPsqwTrN/microplan?node-id=2-246`). Vamos a iniciar la Fase 2: define conmigo la arquitectura técnica (stack Frontend móvil/PWA + Backend + modelo del Agente IA) y comencemos por el Frontend y los procesos locales del teléfono."*
