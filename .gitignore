@@ -56,3 +56,6 @@ frontend/android/local.properties
 *.aab
 *.keystore
 *.jks
+
+# Quiero que se ignore toda la carpeta de documentos
+Documentos/
