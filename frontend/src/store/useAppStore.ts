@@ -17,31 +17,36 @@ import {
   getCurrentHHmm,
   getTodayKey,
   getWeekStartMonday,
+  isWithinNocturnalCurfewWindow,
+  resolveFocusMinutes,
   setClockOverride,
   timeToMinutes,
   type ClockOverride,
 } from '../services/timeService';
+import { findFreeSlotForDay } from '../services/localAiPlanner';
 import { audioEngine } from '../services/audioEngine';
 import { sendLocalNotification } from '../services/notifications';
-import type {
-  ActiveFocusTimerState,
-  AiBreakdownResponse,
-  AmbientSoundType,
-  AppTab,
-  AttachmentMeta,
-  BadgeCode,
-  BadgeUnlock,
-  ClassBlock,
-  Delivery,
-  FocusSession,
-  LeisureConflictInfo,
-  MicroTask,
-  RebalanceMove,
-  SleepLog,
-  Subject,
-  ToastMessage,
-  User,
-  UserWellnessConfig,
+import {
+  FIXED_ACTIVITY_COLOR,
+  FIXED_ACTIVITY_SUBJECT_PREFIX,
+  type ActiveFocusTimerState,
+  type AiBreakdownResponse,
+  type AmbientSoundType,
+  type AppTab,
+  type AttachmentMeta,
+  type BadgeCode,
+  type BadgeUnlock,
+  type ClassBlock,
+  type Delivery,
+  type FocusSession,
+  type LeisureConflictInfo,
+  type MicroTask,
+  type RebalanceMove,
+  type SleepLog,
+  type Subject,
+  type ToastMessage,
+  type User,
+  type UserWellnessConfig,
 } from '../types/domain';
 
 import {
@@ -80,7 +85,39 @@ export interface PendingAiDraft {
   dueDate: string;
   instructionsText: string;
   attachmentMeta?: AttachmentMeta;
+  attachmentFile?: File;
   proposal: AiBreakdownResponse;
+}
+
+const CURFEW_DISMISSED_STORAGE_KEY = 'microplan_curfew_dismissed_date';
+const NEW_DELIVERY_DRAFT_STORAGE_KEY = 'microplan_new_delivery_draft';
+
+function readCurfewDismissedDate(): string | null {
+  try {
+    return sessionStorage.getItem(CURFEW_DISMISSED_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeCurfewDismissedDate(dateKey: string | null): void {
+  try {
+    if (dateKey) {
+      sessionStorage.setItem(CURFEW_DISMISSED_STORAGE_KEY, dateKey);
+    } else {
+      sessionStorage.removeItem(CURFEW_DISMISSED_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearNewDeliveryDraftStorage(): void {
+  try {
+    sessionStorage.removeItem(NEW_DELIVERY_DRAFT_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
 }
 
 interface AppState {
@@ -114,7 +151,8 @@ interface AppState {
   lastCompletedXp: number;
   lastCompletedTaskId: string | null;
   showCurfewModal: boolean;
-  curfewDismissedForToday: boolean;
+  curfewDismissedDate: string | null;
+  curfewSnoozedUntilMs: number | null;
   showDevTools: boolean;
   clockOverride: ClockOverride;
   toasts: ToastMessage[];
@@ -131,6 +169,7 @@ interface AppState {
   clearAutoExpandDeliveryId: () => void;
   setShowDevTools: (open: boolean) => void;
   setShowCurfewModal: (open: boolean) => void;
+  snoozeCurfew15Min: () => void;
   setShowCompleteModal: (open: boolean) => void;
   setShowShieldModal: (open: boolean) => void;
   setLeisureConflict: (info: LeisureConflictInfo | null) => void;
@@ -160,14 +199,19 @@ interface AppState {
     leisureDays: number[];
     leisureTags: string[];
   }) => Promise<void>;
-  completeOnboarding: (withDemoTask?: boolean) => Promise<void>;
+  completeOnboarding: () => Promise<void>;
 
   // Subjects & Schedule
   addSubject: (name: string, colorHex: string) => Promise<Subject | null>;
+  ensureFixedActivitySubject: () => Promise<Subject | null>;
   deleteSubject: (subjectId: string) => Promise<void>;
   addClassBlock: (block: Omit<ClassBlock, 'id' | 'userId'>) => Promise<{ ok: boolean; error?: string }>;
   addClassBlocks: (
     blocks: Array<Omit<ClassBlock, 'id' | 'userId'>>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateClassBlock: (
+    blockId: string,
+    block: Omit<ClassBlock, 'id' | 'userId'>
   ) => Promise<{ ok: boolean; error?: string }>;
   deleteClassBlock: (blockId: string) => Promise<void>;
 
@@ -184,6 +228,7 @@ interface AppState {
   toggleMicroTaskComplete: (microTaskId: string, via?: 'direct' | 'focus') => Promise<void>;
   deleteDelivery: (deliveryId: string) => Promise<void>;
   applyRebalanceMoves: (moves: RebalanceMove[]) => Promise<void>;
+  rescheduleOverdueTasksToToday: () => Promise<void>;
 
   // Focus & Shield
   openFocusWithTask: (microTaskId: string | null, plannedMinutes?: number) => Promise<void>;
@@ -439,7 +484,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastCompletedXp: 0,
   lastCompletedTaskId: null,
   showCurfewModal: false,
-  curfewDismissedForToday: false,
+  curfewDismissedDate: readCurfewDismissedDate(),
+  curfewSnoozedUntilMs: null,
   showDevTools: false,
   clockOverride: getClockOverride(),
   toasts: [],
@@ -558,8 +604,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPendingAiDraft: (draft) => set({ pendingAiDraft: draft }),
   clearAutoExpandDeliveryId: () => set({ autoExpandDeliveryId: null }),
   setShowDevTools: (open) => set({ showDevTools: open }),
-  setShowCurfewModal: (open) =>
-    set({ showCurfewModal: open, curfewDismissedForToday: open ? false : true }),
+  setShowCurfewModal: (open) => {
+    if (open) {
+      set({ showCurfewModal: true, curfewSnoozedUntilMs: null });
+    } else {
+      const todayKey = getTodayKey();
+      writeCurfewDismissedDate(todayKey);
+      set({
+        showCurfewModal: false,
+        curfewDismissedDate: todayKey,
+        curfewSnoozedUntilMs: null,
+      });
+    }
+  },
+  snoozeCurfew15Min: () =>
+    set({
+      showCurfewModal: false,
+      curfewSnoozedUntilMs: Date.now() + 15 * 60 * 1000,
+    }),
   setShowCompleteModal: (open) => set({ showCompleteModal: open }),
   setShowShieldModal: (open) =>
     set({
@@ -611,7 +673,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       await setSetting('currentUserId', userId);
       const data = await reloadUserStateFromDb(userId);
       set({ ...data, backendConnected: false, activeTab: 'dashboard' });
-      get().pushToast('Sin conexión al servidor: cuenta creada localmente.', 'warning');
       return { ok: true };
     }
   },
@@ -641,7 +702,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       await setSetting('currentUserId', user.id);
       const data = await reloadUserStateFromDb(user.id);
       set({ ...data, backendConnected: false, activeTab: 'dashboard' });
-      get().pushToast('Sesión iniciada en modo offline.', 'info');
       return { ok: true };
     }
   },
@@ -680,6 +740,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   logout: async () => {
     audioEngine.stop();
     setAuthToken(null);
+    clearNewDeliveryDraftStorage();
+    writeCurfewDismissedDate(null);
     await setSetting('currentUserId', null);
     set({
       user: null,
@@ -692,6 +754,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       sleepLogs: [],
       badgeUnlocks: [],
       activeTimer: null,
+      pendingAiDraft: null,
+      curfewDismissedDate: null,
+      curfewSnoozedUntilMs: null,
+      showCurfewModal: false,
       activeTab: 'dashboard',
     });
   },
@@ -707,6 +773,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
+    void get().syncWithBackend();
   },
 
   saveOnboardingSubjects: async (subjectsInput) => {
@@ -783,80 +850,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
+    void get().syncWithBackend();
   },
 
-  completeOnboarding: async (withDemoTask = false) => {
-    const { user, subjects } = get();
+  completeOnboarding: async () => {
+    const { user } = get();
     if (!user) return;
-    if (withDemoTask) {
-      let subjectId = subjects[0]?.id;
-      if (!subjectId) {
-        subjectId = `sub_${user.id}_demo`;
-        await db.subjects.put({
-          id: subjectId,
-          userId: user.id,
-          name: 'Seminario de Investigación',
-          colorHex: '#2563EB',
-        });
-      }
-      const today = getTodayKey();
-      const due = addDaysYYYYMMDD(today, 3);
-      const delId = `del_onb_${Date.now().toString(36)}`;
-      await db.deliveries.put({
-        id: delId,
-        userId: user.id,
-        subjectId,
-        title: 'Ensayo de Metodologías (Ejemplo)',
-        inferredType: 'essay',
-        dueDate: due,
-        instructionsText: 'Entrega de ejemplo creada en onboarding para explorar tu plan.',
-        createdVia: 'ai',
-        status: 'active',
-        createdAt: new Date().toISOString(),
-      });
-      await db.microTasks.bulkPut([
-        {
-          id: `mt_${delId}_1`,
-          deliveryId: delId,
-          userId: user.id,
-          title: 'Investigar 3 fuentes primarias y esquema',
-          scheduledDate: today,
-          scheduledSlot: '16:00',
-          estimatedMinutes: 25,
-          blocksCount: 1,
-          status: 'pending',
-          completedVia: null,
-          completedAt: null,
-        },
-        {
-          id: `mt_${delId}_2`,
-          deliveryId: delId,
-          userId: user.id,
-          title: 'Redactar borrador del marco teórico',
-          scheduledDate: addDaysYYYYMMDD(today, 1),
-          scheduledSlot: '16:00',
-          estimatedMinutes: 50,
-          blocksCount: 2,
-          status: 'pending',
-          completedVia: null,
-          completedAt: null,
-        },
-        {
-          id: `mt_${delId}_3`,
-          deliveryId: delId,
-          userId: user.id,
-          title: 'Revisar citas APA y formato final',
-          scheduledDate: addDaysYYYYMMDD(today, 2),
-          scheduledSlot: '16:00',
-          estimatedMinutes: 25,
-          blocksCount: 1,
-          status: 'pending',
-          completedVia: null,
-          completedAt: null,
-        },
-      ]);
-    }
-
     await db.users.update(user.id, { onboardingCompleted: true });
     const refreshed = await reloadUserStateFromDb(user.id);
     set({ ...refreshed, activeTab: 'dashboard' });
@@ -876,16 +875,51 @@ export const useAppStore = create<AppState>((set, get) => ({
     await enqueueOfflineMutation(user.id, 'subject', 'create', { ...subject });
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
-    get().pushToast(`Materia "${subject.name}" guardada.`, 'success');
     void get().syncWithBackend();
     return subject;
+  },
+
+  ensureFixedActivitySubject: async () => {
+    const { user } = get();
+    if (!user) return null;
+    const fixedId = `${FIXED_ACTIVITY_SUBJECT_PREFIX}${user.id}`;
+    const existing = await db.subjects.get(fixedId);
+    if (existing) return existing;
+
+    const fixedSubject: Subject = {
+      id: fixedId,
+      userId: user.id,
+      name: 'Trabajo / Actividad fija',
+      colorHex: FIXED_ACTIVITY_COLOR,
+    };
+    await db.subjects.put(fixedSubject);
+    await enqueueOfflineMutation(user.id, 'subject', 'create', { ...fixedSubject });
+    const refreshed = await reloadUserStateFromDb(user.id);
+    set(refreshed);
+    void get().syncWithBackend();
+    return fixedSubject;
   },
 
   deleteSubject: async (subjectId) => {
     const { user } = get();
     if (!user) return;
-    await db.subjects.delete(subjectId);
-    await db.classBlocks.where('subjectId').equals(subjectId).delete();
+    await db.transaction(
+      'rw',
+      [db.subjects, db.classBlocks, db.deliveries, db.microTasks],
+      async () => {
+        const subjectDeliveries = await db.deliveries
+          .where('subjectId')
+          .equals(subjectId)
+          .toArray();
+        const deliveryIds = subjectDeliveries.map((d) => d.id);
+        for (const delId of deliveryIds) {
+          await db.microTasks.where('deliveryId').equals(delId).delete();
+        }
+        await db.deliveries.where('subjectId').equals(subjectId).delete();
+        await db.classBlocks.where('subjectId').equals(subjectId).delete();
+        await db.subjects.delete(subjectId);
+      }
+    );
     await enqueueOfflineMutation(user.id, 'subject', 'delete', { id: subjectId });
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
@@ -911,7 +945,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return { ok: false, error: 'La hora de fin debe ser posterior a la hora de inicio.' };
       }
       if (endMins - startMins < 30) {
-        return { ok: false, error: 'Cada bloque de clase debe durar al menos 30 minutos.' };
+        return { ok: false, error: 'Cada bloque debe durar al menos 30 minutos.' };
       }
 
       const conflict = findClassOverlap(block, [...existingBlocks, ...pendingToCreate]);
@@ -936,12 +970,41 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
-    get().pushToast(
-      pendingToCreate.length === 1
-        ? 'Bloque agregado al horario.'
-        : `${pendingToCreate.length} bloques agregados al horario.`,
-      'success'
-    );
+    void get().syncWithBackend();
+    return { ok: true };
+  },
+
+  updateClassBlock: async (blockId, block) => {
+    const { user } = get();
+    if (!user) return { ok: false, error: 'Sin sesión activa.' };
+
+    const startMins = timeToMinutes(block.startTime);
+    const endMins = timeToMinutes(block.endTime);
+    if (endMins <= startMins) {
+      return { ok: false, error: 'La hora de fin debe ser posterior a la hora de inicio.' };
+    }
+    if (endMins - startMins < 30) {
+      return { ok: false, error: 'Cada bloque debe durar al menos 30 minutos.' };
+    }
+
+    const existingBlocks = await db.classBlocks.where('userId').equals(user.id).toArray();
+    const conflict = findClassOverlap(block, existingBlocks, blockId);
+    if (conflict) {
+      const dayName = DAY_NAMES_FULL[block.dayOfWeek] ?? `Día ${block.dayOfWeek}`;
+      return {
+        ok: false,
+        error: `Empalme el ${dayName}: choca con "${conflict.label}" (${conflict.startTime}–${conflict.endTime}).`,
+      };
+    }
+
+    await db.classBlocks.put({
+      ...block,
+      id: blockId,
+      userId: user.id,
+    });
+    await enqueueOfflineMutation(user.id, 'classBlock', 'update', { id: blockId });
+    const refreshed = await reloadUserStateFromDb(user.id);
+    set(refreshed);
     void get().syncWithBackend();
     return { ok: true };
   },
@@ -992,14 +1055,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     await db.deliveries.put(delivery);
     await db.microTasks.bulkPut(tasks);
     await enqueueOfflineMutation(user.id, 'delivery', 'create', { deliveryId, count: tasks.length });
-    const { newlyUnlocked } = await awardXpAndEvaluateBadges(user.id, 0);
+    await awardXpAndEvaluateBadges(user.id, 0);
 
     const refreshed = await reloadUserStateFromDb(user.id);
     set({ ...refreshed, pendingAiDraft: null, planSubView: 'list' });
-    get().pushToast(`Entrega agregada con ${tasks.length} micro-metas.`, 'success');
-    if (newlyUnlocked.length > 0) {
-      get().pushToast('¡Nueva medalla desbloqueada: Planificador IA!', 'success');
-    }
     void get().syncWithBackend();
   },
 
@@ -1043,21 +1102,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     await enqueueOfflineMutation(user.id, 'delivery', 'create', { deliveryId, manual: true });
     const refreshed = await reloadUserStateFromDb(user.id);
     set({ ...refreshed, planSubView: 'list', autoExpandDeliveryId: deliveryId });
-    get().pushToast('Entrega creada. Agrega tus micro-metas paso a paso.', 'success');
     void get().syncWithBackend();
   },
 
   addManualMicroTask: async (deliveryId, title, minutes, scheduledDate) => {
-    const { user } = get();
+    const { user, config, classBlocks, microTasks } = get();
     if (!user || !title.trim()) return;
     const usePomodoro = minutes > 0;
+
+    let scheduledSlot = '';
+    if (usePomodoro) {
+      if (config) {
+        const takenSlotsByDate = new Map<string, Array<{ start: number; end: number }>>();
+        for (const mt of microTasks) {
+          if (mt.status === 'pending' && mt.scheduledDate === scheduledDate && mt.estimatedMinutes > 0) {
+            const start = timeToMinutes(mt.scheduledSlot || '16:00');
+            const arr = takenSlotsByDate.get(scheduledDate) ?? [];
+            arr.push({ start, end: start + mt.estimatedMinutes });
+            takenSlotsByDate.set(scheduledDate, arr);
+          }
+        }
+        scheduledSlot = findFreeSlotForDay(scheduledDate, minutes, config, classBlocks, takenSlotsByDate);
+      } else {
+        scheduledSlot = '16:00';
+      }
+    }
+
     const task: MicroTask = {
       id: `mt_${deliveryId}_${Date.now().toString(36)}`,
       deliveryId,
       userId: user.id,
       title: title.trim(),
       scheduledDate,
-      scheduledSlot: usePomodoro ? '16:00' : '',
+      scheduledSlot,
       estimatedMinutes: minutes,
       usePomodoro,
       blocksCount: usePomodoro ? Math.max(1, Math.round(minutes / 25)) : 0,
@@ -1070,10 +1147,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     await enqueueOfflineMutation(user.id, 'microTask', 'create', { id: task.id });
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
-    get().pushToast(
-      usePomodoro ? `Micro-meta agregada (${minutes} min).` : 'Micro-meta agregada (sin Pomodoro).',
-      'success'
-    );
     void get().syncWithBackend();
   },
 
@@ -1134,13 +1207,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
     void get().syncWithBackend();
-
-    if (completing && via === 'direct') {
-      const msg = shouldAwardDeliveryBonus
-        ? `¡Entrega completada! +${XP_REWARDS.DIRECT_MICROTASK + XP_REWARDS.DELIVERY_COMPLETED} XP`
-        : `Micro-meta completada · +${XP_REWARDS.DIRECT_MICROTASK} XP`;
-      get().pushToast(msg, 'success');
-    }
   },
 
   deleteDelivery: async (deliveryId) => {
@@ -1151,7 +1217,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     await enqueueOfflineMutation(user.id, 'delivery', 'delete', { id: deliveryId });
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
-    get().pushToast('Entrega eliminada.', 'info');
     void get().syncWithBackend();
   },
 
@@ -1170,7 +1235,46 @@ export const useAppStore = create<AppState>((set, get) => ({
     await enqueueOfflineMutation(user.id, 'rebalance', 'update', { count: moves.length });
     const refreshed = await reloadUserStateFromDb(user.id);
     set({ ...refreshed, planSubView: 'list' });
-    get().pushToast(`Rebalanceo aplicado: ${moves.length} bloque(s) movidos.`, 'success');
+    void get().syncWithBackend();
+  },
+
+  rescheduleOverdueTasksToToday: async () => {
+    const { user, microTasks, config, classBlocks } = get();
+    if (!user) return;
+    const today = getTodayKey();
+    const overdue = microTasks.filter(
+      (m) => m.status === 'pending' && m.scheduledDate < today
+    );
+    if (overdue.length === 0) return;
+
+    const takenSlotsByDate = new Map<string, Array<{ start: number; end: number }>>();
+    for (const mt of microTasks) {
+      if (mt.status === 'pending' && mt.scheduledDate === today && mt.estimatedMinutes > 0) {
+        const start = timeToMinutes(mt.scheduledSlot || '16:00');
+        const arr = takenSlotsByDate.get(today) ?? [];
+        arr.push({ start, end: start + mt.estimatedMinutes });
+        takenSlotsByDate.set(today, arr);
+      }
+    }
+
+    await db.transaction('rw', db.microTasks, async () => {
+      for (const t of overdue) {
+        const slot =
+          t.estimatedMinutes > 0 && config
+            ? findFreeSlotForDay(today, t.estimatedMinutes, config, classBlocks, takenSlotsByDate)
+            : '';
+        await db.microTasks.update(t.id, {
+          scheduledDate: today,
+          scheduledSlot: slot,
+        });
+      }
+    });
+
+    await enqueueOfflineMutation(user.id, 'microTask', 'update', {
+      rescheduledOverdueCount: overdue.length,
+    });
+    const refreshed = await reloadUserStateFromDb(user.id);
+    set(refreshed);
     void get().syncWithBackend();
   },
 
@@ -1180,7 +1284,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const task = microTaskId ? microTasks.find((t) => t.id === microTaskId) : null;
     const mins =
       plannedMinutes ??
-      (task && task.estimatedMinutes > 0 ? (task.estimatedMinutes >= 45 ? 45 : 25) : 25);
+      (task && task.estimatedMinutes > 0 ? resolveFocusMinutes(task.estimatedMinutes) : 25);
     const durationSec = clockOverride.fastFocusSeconds ?? mins * 60;
 
     const nextTimer: ActiveFocusTimerState = {
@@ -1243,18 +1347,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   startOrResumeFocus: async (bypassLeisure = false, overrideMinutes?: number) => {
-    const { activeTimer, config, clockOverride, user } = get();
+    const { activeTimer, config, clockOverride, user, sleepLogs } = get();
     if (!activeTimer || !user) return;
 
-    // Enforce strict curfew if configured
+    // Enforce strict curfew if configured (unless emergency was activated today)
     if (config?.shieldRigidity === 'strict' && activeTimer.mode === 'focus') {
-      const nowHHmm = getCurrentHHmm();
-      if (nowHHmm >= config.curfewAlertTime) {
+      const todayKey = getTodayKey();
+      const usedEmergencyToday = sleepLogs.some((s) => s.date === todayKey && s.usedEmergency);
+      if (
+        !usedEmergencyToday &&
+        isWithinNocturnalCurfewWindow(getCurrentHHmm(), config.curfewAlertTime)
+      ) {
         set({ showCurfewModal: true });
-        get().pushToast(
-          'Modo Estricto activo: es hora de descanso. Reprograma o usa Emergencia.',
-          'warning'
-        );
         return;
       }
     }
@@ -1337,7 +1441,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       await db.activeTimer.put(resetBreak);
       set({ activeTimer: resetBreak });
       sendLocalNotification('Pausa terminada', '¿Listo para el siguiente bloque de enfoque?');
-      get().pushToast('Pausa regenerativa terminada.', 'info');
       return;
     }
 
@@ -1404,8 +1507,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     void get().syncWithBackend();
     if (earnedXp > 0) {
       sendLocalNotification('¡Bloque Focus completado!', `+${earnedXp} XP ganados. Tu racha está protegida.`);
-    } else {
-      get().pushToast('Bloque cerrado antes del 50% (guardado sin +35 XP).', 'info');
     }
   },
 
@@ -1429,14 +1530,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       pendingNavigationTab: null,
       activeTab: pendingTab ?? 'dashboard',
     });
-    get().pushToast('Bloque descartado. Tu racha sigue intacta.', 'info');
   },
 
   pauseFocusAndGoHome: async () => {
     await get().pauseFocus();
     const targetTab = get().pendingNavigationTab ?? 'dashboard';
     set({ showShieldModal: false, pendingNavigationTab: null, activeTab: targetTab });
-    get().pushToast('Bloque pausado sin penalización.', 'info');
   },
 
   triggerShieldWarning: async (awaySeconds?: number) => {
@@ -1476,17 +1575,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { activeTimer, clockOverride } = get();
     if (!activeTimer) return;
     const dur = clockOverride.fastFocusSeconds ?? 25 * 60;
-    const updated: ActiveFocusTimerState = {
+    const idleTimer: ActiveFocusTimerState = {
       ...activeTimer,
       mode: 'focus',
       plannedMinutes: 25,
       durationSec: dur,
-      startedAt: Date.now(),
-      pausedRemainingSec: null,
+      startedAt: null,
+      pausedRemainingSec: dur,
     };
-    await db.activeTimer.put(updated);
-    audioEngine.start(updated.ambientSound);
-    set({ activeTimer: updated, showCompleteModal: false, activeTab: 'focus' });
+    await db.activeTimer.put(idleTimer);
+    set({ activeTimer: idleTimer, showCompleteModal: false, activeTab: 'focus' });
+    await get().startOrResumeFocus(false, 25);
   },
 
   recordSleepCheckin: async (sleptHours) => {
@@ -1530,29 +1629,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
     void get().syncWithBackend();
-    get().pushToast(
-      shouldAwardXp
-        ? `Check-in guardado (${sleptHours}h) · +${XP_REWARDS.SLEEP_HYGIENE} XP`
-        : `Check-in de sueño actualizado (${sleptHours}h).`,
-      sleptHours >= 7 ? 'success' : 'info'
-    );
   },
 
   rescheduleTodayAndSleep: async () => {
-    const { user, microTasks, focusSessions, sleepLogs } = get();
+    const { user, microTasks, focusSessions, sleepLogs, config, classBlocks } = get();
     if (!user) return;
     const today = getTodayKey();
     const tomorrow = addDaysYYYYMMDD(today, 1);
 
-    const pendingToday = microTasks.filter(
-      (m) => m.scheduledDate === today && m.status === 'pending'
+    const pendingTodayOrOverdue = microTasks.filter(
+      (m) => m.scheduledDate <= today && m.status === 'pending'
     );
 
+    const takenSlotsByDate = new Map<string, Array<{ start: number; end: number }>>();
+    for (const mt of microTasks) {
+      if (mt.status === 'pending' && mt.scheduledDate === tomorrow && mt.estimatedMinutes > 0) {
+        const start = timeToMinutes(mt.scheduledSlot || '16:00');
+        const arr = takenSlotsByDate.get(tomorrow) ?? [];
+        arr.push({ start, end: start + mt.estimatedMinutes });
+        takenSlotsByDate.set(tomorrow, arr);
+      }
+    }
+
     await db.transaction('rw', db.microTasks, async () => {
-      for (const t of pendingToday) {
+      for (const t of pendingTodayOrOverdue) {
+        const slot =
+          t.estimatedMinutes > 0 && config
+            ? findFreeSlotForDay(tomorrow, t.estimatedMinutes, config, classBlocks, takenSlotsByDate)
+            : '';
         await db.microTasks.update(t.id, {
           scheduledDate: tomorrow,
-          scheduledSlot: '16:00',
+          scheduledSlot: slot,
         });
       }
     });
@@ -1585,14 +1692,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     await awardXpAndEvaluateBadges(user.id, xpDelta, streakUpdate);
 
     const refreshed = await reloadUserStateFromDb(user.id);
-    set({ ...refreshed, showCurfewModal: false, curfewDismissedForToday: true });
+    writeCurfewDismissedDate(today);
+    set({
+      ...refreshed,
+      showCurfewModal: false,
+      curfewDismissedDate: today,
+      curfewSnoozedUntilMs: null,
+    });
     void get().syncWithBackend();
-    get().pushToast(
-      pendingToday.length > 0
-        ? `Descansa bien: ${pendingToday.length} bloque(s) movidos a mañana. Racha protegida.`
-        : '¡Día cerrado a tiempo! Descansa bien, tu racha está protegida.',
-      'success'
-    );
   },
 
   activateEmergencyMode: async () => {
@@ -1630,12 +1737,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const refreshed = await reloadUserStateFromDb(user.id);
-    set({ ...refreshed, showCurfewModal: false, curfewDismissedForToday: true });
+    writeCurfewDismissedDate(today);
+    set({
+      ...refreshed,
+      showCurfewModal: false,
+      curfewDismissedDate: today,
+      curfewSnoozedUntilMs: null,
+    });
     void get().syncWithBackend();
-    get().pushToast(
-      `Modo Emergencia activo (+${cap.allowedMinutes}m). Límite absoluto: ${cap.bedtimeHardFloorTime}.`,
-      'warning'
-    );
     return { ok: true };
   },
 
@@ -1646,7 +1755,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     await enqueueOfflineMutation(user.id, 'wellnessConfig', 'update', { ...partial });
     const refreshed = await reloadUserStateFromDb(user.id);
     set(refreshed);
-    get().pushToast('Preferencias actualizadas.', 'success');
     void get().syncWithBackend();
   },
 
@@ -1661,11 +1769,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ activeTimer: updated });
     }
     const shouldShowCurfew =
-      Boolean(config) && getCurrentHHmm() >= (config?.curfewAlertTime ?? '22:30');
+      Boolean(config) &&
+      isWithinNocturnalCurfewWindow(getCurrentHHmm(), config?.curfewAlertTime ?? '22:30');
     set({
       clockOverride: next,
       isOnline: next.simulateOffline ? false : typeof navigator !== 'undefined' ? navigator.onLine : true,
       showCurfewModal: shouldShowCurfew ? true : get().showCurfewModal,
+      ...(shouldShowCurfew ? { curfewSnoozedUntilMs: null } : {}),
     });
   },
 
@@ -1676,12 +1786,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const refreshed = await reloadUserStateFromDb(user.id);
     set({ ...refreshed, showDevTools: false, activeTab: 'dashboard' });
     void get().syncWithBackend();
-    get().pushToast('Dataset de prueba BUAP cargado y sincronizado.', 'success');
   },
 
   resetAllLocalData: async () => {
     audioEngine.stop();
     setAuthToken(null);
+    clearNewDeliveryDraftStorage();
+    writeCurfewDismissedDate(null);
     await db.delete();
     await db.open();
     setClockOverride({ dayOffset: 0, timeHHmm: null, fastFocusSeconds: null, simulateOffline: false });
@@ -1696,12 +1807,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       sleepLogs: [],
       badgeUnlocks: [],
       activeTimer: null,
+      pendingAiDraft: null,
+      curfewDismissedDate: null,
+      curfewSnoozedUntilMs: null,
+      showCurfewModal: false,
       pendingSyncCount: 0,
       showDevTools: false,
       activeTab: 'dashboard',
       clockOverride: getClockOverride(),
     });
-    get().pushToast('Base de datos local reiniciada.', 'info');
   },
 
   simulateSyncFlush: async () => {
@@ -1710,6 +1824,5 @@ export const useAppStore = create<AppState>((set, get) => ({
     await db.syncQueue.where('synced').equals(0).modify({ synced: 1 });
     const pendingSyncCount = await db.syncQueue.where('synced').equals(0).count();
     set({ pendingSyncCount });
-    get().pushToast('Cola offline lista (el backend se conectará en Fase 3).', 'info');
   },
 }));

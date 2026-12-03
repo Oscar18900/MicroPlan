@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ArrowLeft, FileUp, Paperclip, Plus, ShieldAlert, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  FileUp,
+  Paperclip,
+  Plus,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { AddClassModal } from '../../components/AddClassModal';
 import { aiPlannerAdapter } from '../../services/adapter';
 import { addDaysYYYYMMDD, getTodayKey } from '../../services/timeService';
-import type { AttachmentMeta } from '../../types/domain';
+import { isFixedActivitySubject, type AttachmentMeta } from '../../types/domain';
 
 const DRAFT_STORAGE_KEY = 'microplan_new_delivery_draft';
 
@@ -45,13 +53,30 @@ export function NewDeliveryScreen() {
   const config = useAppStore((s) => s.config);
   const classBlocks = useAppStore((s) => s.classBlocks);
   const microTasks = useAppStore((s) => s.microTasks);
+  const pendingAiDraft = useAppStore((s) => s.pendingAiDraft);
   const setPlanSubView = useAppStore((s) => s.setPlanSubView);
   const setPendingAiDraft = useAppStore((s) => s.setPendingAiDraft);
   const createManualDelivery = useAppStore((s) => s.createManualDelivery);
   const addSubject = useAppStore((s) => s.addSubject);
-  const pushToast = useAppStore((s) => s.pushToast);
 
-  const initial = loadDraft(subjects[0]?.id ?? '');
+  const academicSubjects = useMemo(
+    () => subjects.filter((s) => !isFixedActivitySubject(s)),
+    [subjects]
+  );
+
+  const initial = useMemo(() => {
+    if (pendingAiDraft) {
+      return {
+        subjectId: pendingAiDraft.subjectId,
+        title: pendingAiDraft.title,
+        dueDate: pendingAiDraft.dueDate,
+        instructionsText: pendingAiDraft.instructionsText,
+        attachmentMeta: pendingAiDraft.attachmentMeta,
+      };
+    }
+    return loadDraft(academicSubjects[0]?.id ?? '');
+  }, [pendingAiDraft, academicSubjects]);
+
   const [subjectId, setSubjectId] = useState(initial.subjectId);
   const [quickSubjectName, setQuickSubjectName] = useState('');
   const [showAddClassModal, setShowAddClassModal] = useState(false);
@@ -61,7 +86,10 @@ export function NewDeliveryScreen() {
   const [attachmentMeta, setAttachmentMeta] = useState<AttachmentMeta | undefined>(
     initial.attachmentMeta
   );
-  const [attachmentFile, setAttachmentFile] = useState<File | undefined>(undefined);
+  const [attachmentFile, setAttachmentFile] = useState<File | undefined>(
+    pendingAiDraft?.attachmentFile
+  );
+  const [formError, setFormError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -113,8 +141,8 @@ export function NewDeliveryScreen() {
   };
 
   const ensureSubjectId = async (): Promise<string | null> => {
-    if (subjectId && subjects.some((s) => s.id === subjectId)) return subjectId;
-    if (subjects.length > 0) return subjects[0].id;
+    if (subjectId && academicSubjects.some((s) => s.id === subjectId)) return subjectId;
+    if (academicSubjects.length > 0) return academicSubjects[0].id;
     if (quickSubjectName.trim()) {
       const created = await addSubject(quickSubjectName.trim(), '#2563EB');
       if (created) {
@@ -122,25 +150,25 @@ export function NewDeliveryScreen() {
         return created.id;
       }
     }
-    pushToast('Selecciona o crea una materia primero.', 'warning');
+    setFormError('Selecciona o crea una materia primero.');
     return null;
   };
 
   const handleAnalyzeWithAi = async (e: FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     if (!title.trim()) {
-      pushToast('Escribe el título de tu entrega.', 'warning');
+      setFormError('Escribe el título de tu entrega.');
       return;
     }
     const resolvedSubId = await ensureSubjectId();
     if (!resolvedSubId || !config) return;
 
     const subjectName =
-      subjects.find((s) => s.id === resolvedSubId)?.name ??
+      academicSubjects.find((s) => s.id === resolvedSubId)?.name ??
       quickSubjectName.trim() ??
       'Materia';
 
-    clearDraftStorage();
     setPendingAiDraft(null);
     setPlanSubView('analyzing_ai');
     const proposal = await aiPlannerAdapter.breakdownDelivery({
@@ -162,18 +190,21 @@ export function NewDeliveryScreen() {
       dueDate,
       instructionsText: instructionsText.trim(),
       attachmentMeta,
+      attachmentFile,
       proposal,
     });
   };
 
   const handleCreateManual = async () => {
+    setFormError(null);
     if (!title.trim()) {
-      pushToast('Escribe el título de tu entrega.', 'warning');
+      setFormError('Escribe el título de tu entrega.');
       return;
     }
     const resolvedSubId = await ensureSubjectId();
     if (!resolvedSubId) return;
     clearDraftStorage();
+    setPendingAiDraft(null);
     await createManualDelivery({
       subjectId: resolvedSubId,
       title: title.trim(),
@@ -189,6 +220,7 @@ export function NewDeliveryScreen() {
           type="button"
           onClick={() => {
             clearDraftStorage();
+            setPendingAiDraft(null);
             setPlanSubView('list');
           }}
           className="inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-bold text-[#434655] hover:bg-[#EAEDFF]"
@@ -218,13 +250,16 @@ export function NewDeliveryScreen() {
               Gestionar
             </button>
           </div>
-          {subjects.length > 0 ? (
+          {academicSubjects.length > 0 ? (
             <div className="flex flex-wrap gap-2">
-              {subjects.map((sub) => (
+              {academicSubjects.map((sub) => (
                 <button
                   key={sub.id}
                   type="button"
-                  onClick={() => setSubjectId(sub.id)}
+                  onClick={() => {
+                    setFormError(null);
+                    setSubjectId(sub.id);
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition ${
                     subjectId === sub.id
                       ? 'bg-[#131B2E] text-white'
@@ -248,7 +283,10 @@ export function NewDeliveryScreen() {
                 id="quick-sub"
                 type="text"
                 value={quickSubjectName}
-                onChange={(e) => setQuickSubjectName(e.target.value)}
+                onChange={(e) => {
+                  setFormError(null);
+                  setQuickSubjectName(e.target.value);
+                }}
                 placeholder="Ej. Ingeniería de Software"
                 className="mp-input text-sm"
               />
@@ -270,7 +308,10 @@ export function NewDeliveryScreen() {
               type="text"
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setFormError(null);
+                setTitle(e.target.value);
+              }}
               placeholder="Ej. Proyecto final de arquitectura cliente-servidor"
               className="mp-input text-sm"
             />
@@ -329,7 +370,10 @@ export function NewDeliveryScreen() {
               </span>
               <button
                 type="button"
-                onClick={() => setAttachmentMeta(undefined)}
+                onClick={() => {
+                  setAttachmentMeta(undefined);
+                  setAttachmentFile(undefined);
+                }}
                 className="ml-2 text-[11px] underline"
               >
                 Quitar
@@ -345,6 +389,16 @@ export function NewDeliveryScreen() {
             </span>
           </div>
         </section>
+
+        {formError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-2xl border border-[#BA1A1A]/25 bg-[#FFDAD6]/60 px-3 py-2 text-xs font-semibold text-[#BA1A1A]"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        ) : null}
 
         <div className="space-y-2.5">
           <button
@@ -366,9 +420,14 @@ export function NewDeliveryScreen() {
 
       <AddClassModal
         open={showAddClassModal}
+        initialEntryKind="class"
         initialMode="new"
         onClose={() => setShowAddClassModal(false)}
-        onSaved={(newSubjectId) => setSubjectId(newSubjectId)}
+        onSaved={(newSubjectId) => {
+          if (!isFixedActivitySubject({ id: newSubjectId })) {
+            setSubjectId(newSubjectId);
+          }
+        }}
       />
     </div>
   );

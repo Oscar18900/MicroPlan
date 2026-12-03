@@ -15,20 +15,20 @@ export function DevToolsPanel() {
   const setShowCurfewModal = useAppStore((s) => s.setShowCurfewModal);
   const pendingSyncCount = useAppStore((s) => s.pendingSyncCount);
   const syncWithBackend = useAppStore((s) => s.syncWithBackend);
-  const pushToast = useAppStore((s) => s.pushToast);
 
   const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
+  const [telemetryError, setTelemetryError] = useState<string | null>(null);
 
   const handleLoadTelemetry = async () => {
     setLoadingTelemetry(true);
+    setTelemetryError(null);
     try {
       const data = await apiTelemetrySummary();
       setTelemetry(data);
     } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : 'No se pudo cargar telemetría del servidor.',
-        'warning'
+      setTelemetryError(
+        err instanceof Error ? err.message : 'No se pudo cargar telemetría del servidor.'
       );
     } finally {
       setLoadingTelemetry(false);
@@ -196,6 +196,11 @@ export function DevToolsPanel() {
               <BarChart3 className="h-3.5 w-3.5" />
               {loadingTelemetry ? 'Consultando SQLite/Cloud...' : 'Ver telemetría piloto (Backend)'}
             </button>
+            {telemetryError ? (
+              <p role="alert" className="rounded-xl bg-[#FFFBEB] px-3 py-2 text-[11px] font-semibold text-[#B15106]">
+                {telemetryError}
+              </p>
+            ) : null}
             {telemetry ? (
               <div className="rounded-xl bg-[#FAF8FF] border border-[#E5E7F3] p-2.5 text-[11px] space-y-1">
                 <p>

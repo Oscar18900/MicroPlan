@@ -1,6 +1,10 @@
 import { useEffect } from 'react';
 import { useAppStore } from './store/useAppStore';
-import { getCurrentHHmm } from './services/timeService';
+import {
+  getCurrentHHmm,
+  getTodayKey,
+  isWithinNocturnalCurfewWindow,
+} from './services/timeService';
 import { distractionShieldBridge } from './services/shieldBridge';
 import { AppShell } from './components/AppShell';
 import { ToastHost } from './components/ToastHost';
@@ -33,7 +37,9 @@ export function App() {
   const profileSubView = useAppStore((s) => s.profileSubView);
   const setPlanSubView = useAppStore((s) => s.setPlanSubView);
   const setProfileSubView = useAppStore((s) => s.setProfileSubView);
-  const curfewDismissedForToday = useAppStore((s) => s.curfewDismissedForToday);
+  const curfewDismissedDate = useAppStore((s) => s.curfewDismissedDate);
+  const curfewSnoozedUntilMs = useAppStore((s) => s.curfewSnoozedUntilMs);
+  const sleepLogs = useAppStore((s) => s.sleepLogs);
   const hydrate = useAppStore((s) => s.hydrate);
   const setOnlineStatus = useAppStore((s) => s.setOnlineStatus);
   const setShowCurfewModal = useAppStore((s) => s.setShowCurfewModal);
@@ -83,17 +89,33 @@ export function App() {
     triggerShieldWarning,
   ]);
 
-  // Automatic Nocturnal Curfew Check (every 20s)
+  // Automatic Nocturnal Curfew Check (immediate + every 20s)
   useEffect(() => {
-    if (!user?.onboardingCompleted || !config || curfewDismissedForToday) return;
+    if (!user?.onboardingCompleted || !config) return;
     const check = () => {
-      if (getCurrentHHmm() >= config.curfewAlertTime) {
+      const today = getTodayKey();
+      if (curfewDismissedDate === today) return;
+      if (curfewSnoozedUntilMs && Date.now() < curfewSnoozedUntilMs) return;
+      const alreadyHandledToday = sleepLogs.some(
+        (s) => s.date === today && (s.usedEmergency || s.respectedCurfew)
+      );
+      if (alreadyHandledToday) return;
+
+      if (isWithinNocturnalCurfewWindow(getCurrentHHmm(), config.curfewAlertTime)) {
         setShowCurfewModal(true);
       }
     };
+    check();
     const id = window.setInterval(check, 20000);
     return () => window.clearInterval(id);
-  }, [user, config, curfewDismissedForToday, setShowCurfewModal]);
+  }, [
+    user,
+    config,
+    curfewDismissedDate,
+    curfewSnoozedUntilMs,
+    sleepLogs,
+    setShowCurfewModal,
+  ]);
 
   if (!hydrated) {
     return (

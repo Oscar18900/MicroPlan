@@ -8,6 +8,7 @@ import { ModalDialog } from '../../components/ModalDialog';
 export function CurfewAlertModal() {
   const showCurfewModal = useAppStore((s) => s.showCurfewModal);
   const setShowCurfewModal = useAppStore((s) => s.setShowCurfewModal);
+  const snoozeCurfew15Min = useAppStore((s) => s.snoozeCurfew15Min);
   const config = useAppStore((s) => s.config);
   const classBlocks = useAppStore((s) => s.classBlocks);
   const microTasks = useAppStore((s) => s.microTasks);
@@ -21,7 +22,7 @@ export function CurfewAlertModal() {
   const today = getTodayKey();
   const tomorrow = addDaysYYYYMMDD(today, 1);
   const pendingToday = microTasks.filter(
-    (m) => m.scheduledDate === today && m.status === 'pending'
+    (m) => m.scheduledDate <= today && m.status === 'pending'
   );
   const emergencyCap = computeSafeEmergencyCap(tomorrow, config, classBlocks);
 
@@ -91,6 +92,16 @@ export function CurfewAlertModal() {
         >
           Reprogramar y Dormir (Mantiene racha)
         </button>
+
+        {config.shieldRigidity === 'soft' ? (
+          <button
+            type="button"
+            onClick={() => snoozeCurfew15Min()}
+            className="w-full rounded-2xl border border-white/15 bg-white/8 py-2.5 text-xs font-bold text-white/90 hover:bg-white/15"
+          >
+            Posponer aviso 15 min (Modo Suave)
+          </button>
+        ) : null}
 
         {/* Configurable Emergency Mode Section */}
         <div className="rounded-2xl border border-[#FFB86B]/30 bg-[#FFFBEB]/10 p-3.5 space-y-2.5">

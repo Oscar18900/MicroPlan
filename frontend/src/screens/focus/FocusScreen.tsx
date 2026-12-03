@@ -22,7 +22,7 @@ import {
   distractionShieldBridge,
   type NativeShieldPermissions,
 } from '../../services/shieldBridge';
-import { getTodayKey } from '../../services/timeService';
+import { getTodayKey, resolveFocusMinutes } from '../../services/timeService';
 import type { AmbientSoundType } from '../../types/domain';
 
 function computeRemainingSeconds(
@@ -328,7 +328,7 @@ export function FocusScreen() {
                 onClick={() =>
                   void openFocusWithTask(
                     pt.id,
-                    pt.estimatedMinutes >= 45 ? 45 : 25
+                    resolveFocusMinutes(pt.estimatedMinutes)
                   )
                 }
                 className="shrink-0 rounded-full bg-[#F2F3FF] px-3 py-1 text-[11px] font-semibold text-[#131B2E] hover:bg-[#E5EEFF]"

@@ -1,16 +1,29 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   BookOpen,
   Calendar,
   ChevronRight,
   LogOut,
   Moon,
+  Pencil,
   Shield,
+  Sun,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { EditLeisureModal } from '../../components/EditLeisureModal';
 import { computeLevelFromXp, evaluateBadgesProgress } from '../../services/gamification';
-import type { EmergencyMinutes, ShieldRigidity } from '../../types/domain';
+import {
+  formatLeisureDaysSummary,
+  formatTime12h,
+  validateSleepTimes,
+} from '../../services/timeService';
+import {
+  isFixedActivitySubject,
+  type EmergencyMinutes,
+  type ShieldRigidity,
+} from '../../types/domain';
 
 export function ProfileScreen() {
   const user = useAppStore((s) => s.user);
@@ -24,6 +37,24 @@ export function ProfileScreen() {
   const setProfileSubView = useAppStore((s) => s.setProfileSubView);
   const updateWellnessConfig = useAppStore((s) => s.updateWellnessConfig);
   const logout = useAppStore((s) => s.logout);
+
+  const [showLeisureModal, setShowLeisureModal] = useState(false);
+  const [curfewDraft, setCurfewDraft] = useState(config?.curfewAlertTime ?? '22:30');
+  const [bedtimeDraft, setBedtimeDraft] = useState(config?.bedtimeLimitTime ?? '23:00');
+  const [sleepTimeErr, setSleepTimeErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (config) {
+      setCurfewDraft(config.curfewAlertTime);
+      setBedtimeDraft(config.bedtimeLimitTime);
+      setSleepTimeErr(null);
+    }
+  }, [config?.curfewAlertTime, config?.bedtimeLimitTime]);
+
+  const academicSubjectsCount = useMemo(
+    () => subjects.filter((s) => !isFixedActivitySubject(s)).length,
+    [subjects]
+  );
 
   const badgeProgress = useMemo(() => {
     if (!user) return [];
@@ -51,6 +82,28 @@ export function ProfileScreen() {
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase() ?? '')
     .join('');
+
+  const handleCurfewChange = (nextCurfew: string) => {
+    setCurfewDraft(nextCurfew);
+    const err = validateSleepTimes(nextCurfew, bedtimeDraft);
+    if (err) {
+      setSleepTimeErr(err);
+      return;
+    }
+    setSleepTimeErr(null);
+    void updateWellnessConfig({ curfewAlertTime: nextCurfew });
+  };
+
+  const handleBedtimeChange = (nextBedtime: string) => {
+    setBedtimeDraft(nextBedtime);
+    const err = validateSleepTimes(curfewDraft, nextBedtime);
+    if (err) {
+      setSleepTimeErr(err);
+      return;
+    }
+    setSleepTimeErr(null);
+    void updateWellnessConfig({ bedtimeLimitTime: nextBedtime });
+  };
 
   return (
     <div className="space-y-4 px-4 py-5">
@@ -122,7 +175,7 @@ export function ProfileScreen() {
                 Horario Semanal y Materias
               </h2>
               <p className="text-[11px] text-[#434655]">
-                {weeklyClassHours.toFixed(0)} hrs de clase/sem · {subjects.length} materias
+                {weeklyClassHours.toFixed(0)} hrs ocupadas/sem · {academicSubjectsCount} materias
               </p>
             </div>
           </div>
@@ -133,6 +186,30 @@ export function ProfileScreen() {
           className="w-full rounded-2xl bg-[#2563EB] py-3 text-xs font-bold text-white shadow-2xs hover:bg-[#004AC6]"
         >
           Abrir Horario Semanal →
+        </button>
+      </section>
+
+      {/* Protected Daytime Leisure quick edit */}
+      <section className="flex items-center justify-between gap-2 rounded-3xl border border-[#006A63]/20 bg-[#E2F7F5]/65 p-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#006A63] text-white">
+            <Sun className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-sm font-extrabold text-[#131B2E]">Ocio Diurno Blindado</h2>
+            <p className="truncate text-[11px] font-semibold text-[#006A63]">
+              {formatLeisureDaysSummary(config.leisureDays)} · {formatTime12h(config.leisureStart)} –{' '}
+              {formatTime12h(config.leisureEnd)}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowLeisureModal(true)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#006A63]/25 bg-white px-3 py-1.5 text-xs font-bold text-[#006A63] hover:bg-[#E2F7F5]"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+          Editar
         </button>
       </section>
 
@@ -167,31 +244,42 @@ export function ProfileScreen() {
         </div>
 
         {/* Curfew & Bedtime */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="prof-curfew" className="mb-1 block text-[11px] font-bold text-[#434655]">
-              Alerta nocturna
-            </label>
-            <input
-              id="prof-curfew"
-              type="time"
-              value={config.curfewAlertTime}
-              onChange={(e) => void updateWellnessConfig({ curfewAlertTime: e.target.value })}
-              className="mp-input text-xs font-bold"
-            />
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="prof-curfew" className="mb-1 block text-[11px] font-bold text-[#434655]">
+                Alerta nocturna
+              </label>
+              <input
+                id="prof-curfew"
+                type="time"
+                value={curfewDraft}
+                onChange={(e) => handleCurfewChange(e.target.value)}
+                className="mp-input text-xs font-bold"
+              />
+            </div>
+            <div>
+              <label htmlFor="prof-bedtime" className="mb-1 block text-[11px] font-bold text-[#434655]">
+                Límite dormir
+              </label>
+              <input
+                id="prof-bedtime"
+                type="time"
+                value={bedtimeDraft}
+                onChange={(e) => handleBedtimeChange(e.target.value)}
+                className="mp-input text-xs font-bold"
+              />
+            </div>
           </div>
-          <div>
-            <label htmlFor="prof-bedtime" className="mb-1 block text-[11px] font-bold text-[#434655]">
-              Límite dormir
-            </label>
-            <input
-              id="prof-bedtime"
-              type="time"
-              value={config.bedtimeLimitTime}
-              onChange={(e) => void updateWellnessConfig({ bedtimeLimitTime: e.target.value })}
-              className="mp-input text-xs font-bold"
-            />
-          </div>
+          {sleepTimeErr ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-2xl border border-[#BA1A1A]/25 bg-[#FFDAD6]/60 px-3 py-2 text-[11px] font-semibold text-[#BA1A1A]"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{sleepTimeErr}</span>
+            </div>
+          ) : null}
         </div>
 
         {/* Rigidity */}
@@ -278,6 +366,11 @@ export function ProfileScreen() {
         <LogOut className="h-4 w-4" />
         Cerrar sesión local
       </button>
+
+      <EditLeisureModal
+        open={showLeisureModal}
+        onClose={() => setShowLeisureModal(false)}
+      />
     </div>
   );
 }

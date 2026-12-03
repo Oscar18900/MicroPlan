@@ -175,3 +175,85 @@ export function evaluateLeisureConflict(
 
   return null;
 }
+
+export function resolveFocusMinutes(estimatedMinutes: number): 25 | 45 | 50 {
+  if (estimatedMinutes >= 50) return 50;
+  if (estimatedMinutes >= 45) return 45;
+  return 25;
+}
+
+const SHORT_DAY_LABELS: Record<number, string> = {
+  1: 'Lun',
+  2: 'Mar',
+  3: 'Mié',
+  4: 'Jue',
+  5: 'Vie',
+  6: 'Sáb',
+  7: 'Dom',
+};
+
+export function formatLeisureDaysSummary(days: number[]): string {
+  const sorted = Array.from(new Set(days))
+    .filter((d) => d >= 1 && d <= 7)
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return 'Sin días';
+  if (sorted.length === 7) return 'Lun–Dom';
+  if (
+    sorted.length === 5 &&
+    sorted[0] === 1 &&
+    sorted[1] === 2 &&
+    sorted[2] === 3 &&
+    sorted[3] === 4 &&
+    sorted[4] === 5
+  ) {
+    return 'Lun–Vie';
+  }
+  if (sorted.length === 2 && sorted[0] === 6 && sorted[1] === 7) {
+    return 'Sáb–Dom';
+  }
+  return sorted.map((d) => SHORT_DAY_LABELS[d] ?? String(d)).join(', ');
+}
+
+export function isWithinNocturnalCurfewWindow(nowHHmm: string, curfewAlertTime: string): boolean {
+  const nowMins = timeToMinutes(nowHHmm);
+  const curfewMins = timeToMinutes(curfewAlertTime);
+
+  // If curfew is configured during evening/night (>= 18:00), handle midnight wrap until 04:30
+  if (curfewMins >= 18 * 60) {
+    const nowNorm = nowMins < 270 ? nowMins + 1440 : nowMins;
+    return nowNorm >= curfewMins && nowNorm < 1440 + 270;
+  }
+
+  return nowMins >= curfewMins;
+}
+
+export function validateSleepTimes(curfewAlertTime: string, bedtimeLimitTime: string): string | null {
+  const curfewMins = timeToMinutes(curfewAlertTime);
+  const bedtimeMins = timeToMinutes(bedtimeLimitTime);
+  const curfewNorm = curfewMins < 360 ? curfewMins + 1440 : curfewMins;
+  const bedtimeNorm = bedtimeMins < 360 ? bedtimeMins + 1440 : bedtimeMins;
+
+  if (bedtimeNorm < curfewNorm) {
+    return 'La hora límite para dormir debe ser igual o posterior a la alerta nocturna.';
+  }
+  return null;
+}
+
+export function validateLeisureWindow(start: string, end: string, days: number[]): string | null {
+  if (days.length === 0) {
+    return 'Selecciona al menos un día para tu Ocio Protegido.';
+  }
+  const startMins = timeToMinutes(start);
+  const endMins = timeToMinutes(end);
+  if (endMins <= startMins) {
+    return 'La hora de fin del ocio debe ser posterior a la hora de inicio.';
+  }
+  const duration = endMins - startMins;
+  if (duration < 30) {
+    return 'El bloque de Ocio Protegido debe durar al menos 30 minutos.';
+  }
+  if (duration > 240) {
+    return 'El bloque de Ocio Protegido no debe superar 4 horas seguidas.';
+  }
+  return null;
+}

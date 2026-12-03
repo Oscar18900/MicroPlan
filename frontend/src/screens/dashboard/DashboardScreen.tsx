@@ -4,8 +4,10 @@ import { computeLevelFromXp } from '../../services/gamification';
 import {
   addDaysYYYYMMDD,
   formatTime12h,
+  getSpanishDayLabel,
   getTodayKey,
   getWeekStartMonday,
+  resolveFocusMinutes,
 } from '../../services/timeService';
 
 const WEEK_INITIALS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
@@ -21,6 +23,7 @@ export function DashboardScreen() {
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setPlanSubView = useAppStore((s) => s.setPlanSubView);
   const openFocusWithTask = useAppStore((s) => s.openFocusWithTask);
+  const toggleMicroTaskComplete = useAppStore((s) => s.toggleMicroTaskComplete);
 
   if (!user || !config) return null;
 
@@ -35,13 +38,27 @@ export function DashboardScreen() {
     .filter((s) => s.completed && s.startedAt.slice(0, 10) === today)
     .reduce((sum, s) => sum + s.actualMinutes, 0);
 
-  // Next single hero step
-  const nextStep =
-    pendingToday.sort((a, b) => a.scheduledSlot.localeCompare(b.scheduledSlot))[0] ??
-    microTasks
-      .filter((t) => t.status === 'pending' && t.scheduledDate > today)
-      .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))[0] ??
-    null;
+  // Next single hero step: 1. overdue, 2. today, 3. future
+  const overduePending = microTasks
+    .filter((t) => t.status === 'pending' && t.scheduledDate < today)
+    .sort((a, b) =>
+      a.scheduledDate === b.scheduledDate
+        ? a.scheduledSlot.localeCompare(b.scheduledSlot)
+        : a.scheduledDate.localeCompare(b.scheduledDate)
+    );
+  const todayPendingSorted = [...pendingToday].sort((a, b) =>
+    a.scheduledSlot.localeCompare(b.scheduledSlot)
+  );
+  const futurePending = microTasks
+    .filter((t) => t.status === 'pending' && t.scheduledDate > today)
+    .sort((a, b) =>
+      a.scheduledDate === b.scheduledDate
+        ? a.scheduledSlot.localeCompare(b.scheduledSlot)
+        : a.scheduledDate.localeCompare(b.scheduledDate)
+    );
+
+  const nextStep = overduePending[0] ?? todayPendingSorted[0] ?? futurePending[0] ?? null;
+  const isNextOverdue = Boolean(nextStep && nextStep.scheduledDate < today);
 
   const nextDelivery = nextStep ? deliveries.find((d) => d.id === nextStep.deliveryId) : null;
   const nextSubject = nextDelivery ? subjects.find((s) => s.id === nextDelivery.subjectId) : null;
@@ -173,13 +190,20 @@ export function DashboardScreen() {
 
       {/* Single Hero "Siguiente Paso" Card (never duplicates full task list) */}
       <section className="rounded-3xl border border-[#2563EB]/20 bg-white p-4 shadow-sm">
-        <div className="flex items-center justify-between">
-          <span className="rounded-full bg-[#E5EEFF] px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-[#004AC6] uppercase">
-            Siguiente paso
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="rounded-full bg-[#E5EEFF] px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-[#004AC6] uppercase">
+              Siguiente paso
+            </span>
+            {isNextOverdue ? (
+              <span className="rounded-full bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-extrabold text-[#B15106]">
+                Atrasada
+              </span>
+            ) : null}
+          </div>
           {nextStep ? (
             <span className="text-xs font-semibold text-[#434655]">
-              {nextStep.scheduledDate === today ? 'Hoy' : nextStep.scheduledDate} ·{' '}
+              {getSpanishDayLabel(nextStep.scheduledDate)} ·{' '}
               {nextStep.estimatedMinutes > 0
                 ? `${nextStep.scheduledSlot ? `${formatTime12h(nextStep.scheduledSlot)} · ` : ''}${nextStep.estimatedMinutes} min`
                 : 'Sin Pomodoro'}
@@ -203,19 +227,40 @@ export function DashboardScreen() {
                 </p>
               ) : null}
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                void openFocusWithTask(
-                  nextStep.id,
-                  nextStep.estimatedMinutes >= 45 ? 45 : 25
-                )
-              }
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] py-3 text-sm font-bold text-white shadow-sm hover:bg-[#004AC6] transition"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              Iniciar en Focus ({nextStep.estimatedMinutes >= 45 ? 45 : 25} min)
-            </button>
+            {nextStep.estimatedMinutes === 0 ? (
+              <button
+                type="button"
+                onClick={() => void toggleMicroTaskComplete(nextStep.id, 'direct')}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#117E3B] py-3 text-sm font-bold text-white shadow-sm hover:bg-[#0E602D] transition"
+              >
+                <Check className="h-4 w-4" />
+                Marcar como completada (+15 XP)
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void openFocusWithTask(
+                      nextStep.id,
+                      resolveFocusMinutes(nextStep.estimatedMinutes)
+                    )
+                  }
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] py-3 text-sm font-bold text-white shadow-sm hover:bg-[#004AC6] transition"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  Iniciar en Focus ({resolveFocusMinutes(nextStep.estimatedMinutes)} min)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleMicroTaskComplete(nextStep.id, 'direct')}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-[#E5E7F3] bg-[#FAF8FF] py-2 text-xs font-bold text-[#117E3B] hover:bg-[#E6F7EC]"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Ya la terminé (+15 XP)
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => {

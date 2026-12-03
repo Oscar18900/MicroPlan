@@ -11,7 +11,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
-import { formatTime12h, getSpanishDayLabel, getTodayKey } from '../../services/timeService';
+import {
+  formatTime12h,
+  getSpanishDayLabel,
+  getTodayKey,
+  resolveFocusMinutes,
+} from '../../services/timeService';
+import { isFixedActivitySubject } from '../../types/domain';
 
 export function PlanScreen() {
   const config = useAppStore((s) => s.config);
@@ -25,8 +31,13 @@ export function PlanScreen() {
   const addManualMicroTask = useAppStore((s) => s.addManualMicroTask);
   const deleteDelivery = useAppStore((s) => s.deleteDelivery);
   const openFocusWithTask = useAppStore((s) => s.openFocusWithTask);
+  const rescheduleOverdueTasksToToday = useAppStore((s) => s.rescheduleOverdueTasksToToday);
 
   const today = getTodayKey();
+  const academicSubjects = useMemo(
+    () => subjects.filter((s) => !isFixedActivitySubject(s)),
+    [subjects]
+  );
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('all');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [addingForDelivery, setAddingForDelivery] = useState<string | null>(null);
@@ -35,10 +46,10 @@ export function PlanScreen() {
   const [newTaskDate, setNewTaskDate] = useState<string>(today);
 
   useEffect(() => {
-    if (selectedSubjectId !== 'all' && !subjects.some((s) => s.id === selectedSubjectId)) {
+    if (selectedSubjectId !== 'all' && !academicSubjects.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectId('all');
     }
-  }, [subjects, selectedSubjectId]);
+  }, [academicSubjects, selectedSubjectId]);
 
   useEffect(() => {
     if (autoExpandDeliveryId) {
@@ -57,6 +68,11 @@ export function PlanScreen() {
       microTasks
         .filter((m) => m.scheduledDate === today && m.status === 'pending')
         .reduce((acc, m) => acc + m.estimatedMinutes, 0),
+    [microTasks, today]
+  );
+
+  const overduePendingCount = useMemo(
+    () => microTasks.filter((m) => m.status === 'pending' && m.scheduledDate < today).length,
     [microTasks, today]
   );
 
@@ -109,12 +125,12 @@ export function PlanScreen() {
           className="inline-flex items-center gap-1.5 rounded-2xl border border-[#E5E7F3] bg-white px-3 py-2 text-xs font-bold text-[#131B2E] hover:bg-[#F2F3FF]"
         >
           <BookOpen className="h-3.5 w-3.5 text-[#2563EB]" />
-          Horario ({subjects.length})
+          Horario ({academicSubjects.length})
         </button>
       </div>
 
       {/* Subject filter chips */}
-      {subjects.length > 0 ? (
+      {academicSubjects.length > 0 ? (
         <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
           <button
             type="button"
@@ -127,7 +143,7 @@ export function PlanScreen() {
           >
             Todas ({deliveries.length})
           </button>
-          {subjects.map((sub) => (
+          {academicSubjects.map((sub) => (
             <button
               key={sub.id}
               type="button"
@@ -186,6 +202,20 @@ export function PlanScreen() {
               className="ml-2 shrink-0 rounded-xl bg-[#B15106] px-2.5 py-1.5 text-[11px] font-bold text-white"
             >
               Rebalancear
+            </button>
+          </div>
+        ) : null}
+        {overduePendingCount > 0 ? (
+          <div className="flex items-center justify-between rounded-2xl bg-[#E5EEFF]/70 border border-[#2563EB]/20 px-3 py-2">
+            <span className="text-xs font-semibold text-[#004AC6]">
+              Tienes {overduePendingCount} micro-meta(s) de días anteriores.
+            </span>
+            <button
+              type="button"
+              onClick={() => void rescheduleOverdueTasksToToday()}
+              className="ml-2 shrink-0 rounded-xl bg-[#2563EB] px-2.5 py-1.5 text-[11px] font-bold text-white"
+            >
+              Traer a hoy
             </button>
           </div>
         ) : null}
@@ -326,11 +356,18 @@ export function PlanScreen() {
                               >
                                 {task.title}
                               </p>
-                              <p className="mt-0.5 text-[10px] font-medium text-[#737686]">
-                                {getSpanishDayLabel(task.scheduledDate)} ·{' '}
-                                {task.estimatedMinutes > 0
-                                  ? `${task.scheduledSlot ? `${formatTime12h(task.scheduledSlot)} · ` : ''}${task.estimatedMinutes} min`
-                                  : 'Sin Pomodoro · Checklist'}
+                              <p className="mt-0.5 text-[10px] font-medium text-[#737686] flex flex-wrap items-center gap-1">
+                                <span>
+                                  {getSpanishDayLabel(task.scheduledDate)} ·{' '}
+                                  {task.estimatedMinutes > 0
+                                    ? `${task.scheduledSlot ? `${formatTime12h(task.scheduledSlot)} · ` : ''}${task.estimatedMinutes} min`
+                                    : 'Sin Pomodoro · Checklist'}
+                                </span>
+                                {!isDone && task.scheduledDate < today ? (
+                                  <span className="rounded-full bg-[#FFFBEB] px-1.5 py-0.5 text-[9px] font-bold text-[#B15106]">
+                                    Atrasada
+                                  </span>
+                                ) : null}
                               </p>
                             </div>
 
@@ -340,7 +377,7 @@ export function PlanScreen() {
                                 onClick={() =>
                                   void openFocusWithTask(
                                     task.id,
-                                    task.estimatedMinutes >= 45 ? 45 : 25
+                                    resolveFocusMinutes(task.estimatedMinutes)
                                   )
                                 }
                                 title={
@@ -374,8 +411,8 @@ export function PlanScreen() {
                           {(
                             [
                               { mins: 0, label: 'Sin Pomodoro' },
-                              { mins: 15, label: '15m' },
                               { mins: 25, label: '25m' },
+                              { mins: 45, label: '45m' },
                               { mins: 50, label: '50m' },
                             ] as const
                           ).map((opt) => (

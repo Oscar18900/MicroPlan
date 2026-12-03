@@ -56,6 +56,13 @@ export interface Subject {
   colorHex: string;
 }
 
+export const FIXED_ACTIVITY_SUBJECT_PREFIX = 'sub_act_';
+export const FIXED_ACTIVITY_COLOR = '#475569';
+
+export function isFixedActivitySubject(subject?: Pick<Subject, 'id'> | null): boolean {
+  return Boolean(subject?.id.startsWith(FIXED_ACTIVITY_SUBJECT_PREFIX));
+}
+
 export interface ClassBlock {
   id: string;
   userId: string;

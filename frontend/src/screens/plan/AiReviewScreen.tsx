@@ -16,6 +16,7 @@ export function AiReviewScreen() {
   const [items, setItems] = useState<AiProposalMicroTask[]>(
     pendingAiDraft?.proposal.microTasks ?? []
   );
+  const [isRegenerating, setIsRegenerating] = useState(false);
 
   useEffect(() => {
     if (pendingAiDraft?.proposal.microTasks) {
@@ -62,23 +63,34 @@ export function AiReviewScreen() {
   };
 
   const handleRegenerate = async () => {
-    if (!config) return;
-    const regenerated = await aiPlannerAdapter.breakdownDelivery({
-      subjectName: pendingAiDraft.subjectName,
-      title: pendingAiDraft.title,
-      dueDate: pendingAiDraft.dueDate,
-      instructionsText: pendingAiDraft.instructionsText,
-      attachmentMeta: pendingAiDraft.attachmentMeta,
-      config,
-      classBlocks,
-      existingMicroTasks: microTasks,
-    });
-    setItems(regenerated.microTasks);
-    setPendingAiDraft({ ...pendingAiDraft, proposal: regenerated });
+    if (!config || isRegenerating) return;
+    setIsRegenerating(true);
+    try {
+      const regenerated = await aiPlannerAdapter.breakdownDelivery({
+        subjectName: pendingAiDraft.subjectName,
+        title: pendingAiDraft.title,
+        dueDate: pendingAiDraft.dueDate,
+        instructionsText: pendingAiDraft.instructionsText,
+        attachmentMeta: pendingAiDraft.attachmentMeta,
+        attachmentFile: pendingAiDraft.attachmentFile,
+        config,
+        classBlocks,
+        existingMicroTasks: microTasks,
+      });
+      setItems(regenerated.microTasks);
+      setPendingAiDraft({ ...pendingAiDraft, proposal: regenerated });
+    } finally {
+      setIsRegenerating(false);
+    }
   };
 
   const handleConfirm = async () => {
     if (items.length === 0) return;
+    try {
+      sessionStorage.removeItem('microplan_new_delivery_draft');
+    } catch {
+      // Ignore
+    }
     await confirmAiDelivery({
       ...pendingAiDraft,
       proposal: { ...pendingAiDraft.proposal, microTasks: items },
@@ -223,11 +235,12 @@ export function AiReviewScreen() {
       <div className="grid grid-cols-3 gap-2 pt-1">
         <button
           type="button"
+          disabled={isRegenerating}
           onClick={() => void handleRegenerate()}
-          className="col-span-1 flex items-center justify-center gap-1 rounded-2xl border border-[#E5E7F3] bg-white py-3 text-xs font-bold text-[#434655]"
+          className="col-span-1 flex items-center justify-center gap-1 rounded-2xl border border-[#E5E7F3] bg-white py-3 text-xs font-bold text-[#434655] disabled:opacity-60"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Regenerar
+          <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? 'animate-spin' : ''}`} />
+          {isRegenerating ? 'Generando...' : 'Regenerar'}
         </button>
         <button
           type="button"
