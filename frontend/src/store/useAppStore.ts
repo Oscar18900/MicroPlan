@@ -26,6 +26,7 @@ import {
 import { findFreeSlotForDay } from '../services/localAiPlanner';
 import { audioEngine } from '../services/audioEngine';
 import { sendLocalNotification } from '../services/notifications';
+import { hashOfflinePassword, verifyOfflinePassword } from '../services/offlineCrypto';
 import {
   FIXED_ACTIVITY_COLOR,
   FIXED_ACTIVITY_SUBJECT_PREFIX,
@@ -649,11 +650,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         return { ok: false, error: 'Ya existe una cuenta registrada con ese correo.' };
       }
       const userId = `usr_${Date.now().toString(36)}`;
+      const passwordHash = await hashOfflinePassword(password);
       const newUser: User = {
         id: userId,
         name: name.trim(),
         email: cleanEmail,
-        passwordHash: btoa(unescape(encodeURIComponent(password))),
+        passwordHash,
         authProvider: 'local',
         role: 'student',
         career: '',
@@ -695,8 +697,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!user) {
         return { ok: false, error: 'No encontramos una cuenta local ni conexión con el servidor.' };
       }
-      const encoded = btoa(unescape(encodeURIComponent(password)));
-      if (user.passwordHash && user.passwordHash !== encoded) {
+      if (!(await verifyOfflinePassword(password, user.passwordHash))) {
         return { ok: false, error: 'Contraseña incorrecta.' };
       }
       await setSetting('currentUserId', user.id);

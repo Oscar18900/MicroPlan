@@ -13,8 +13,17 @@ function getWeekStartMonday(): string {
 }
 
 async function main() {
-  const adminEmail = 'admin@microplan.buap.mx';
-  const passwordHash = await bcrypt.hash('AdminMicroPlan2026!', 10);
+  const adminEmail = (process.env.SEED_ADMIN_EMAIL || 'admin@microplan.buap.mx')
+    .trim()
+    .toLowerCase();
+  const seedPassword = process.env.SEED_ADMIN_PASSWORD || '';
+  if (seedPassword.length < 12) {
+    console.error(
+      'Error: define SEED_ADMIN_PASSWORD (mínimo 12 caracteres) en tu entorno antes de ejecutar db:seed.'
+    );
+    process.exit(1);
+  }
+  const passwordHash = await bcrypt.hash(seedPassword, 12);
 
   const admin = await prisma.user.upsert({
     where: { email: adminEmail },

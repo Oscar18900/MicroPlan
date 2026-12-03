@@ -1,4 +1,7 @@
 import path from 'path';
+import { createConcurrencyLimiter } from '../middleware/rateLimit';
+
+const ocrSemaphore = createConcurrencyLimiter(2);
 
 export interface ExtractedAttachmentText {
   fileName: string;
@@ -56,11 +59,21 @@ export async function extractAttachmentText(file: {
     }
   }
 
-  // 3. Images (PNG/JPG/WEBP) via local Tesseract OCR
+  // 3. Images (PNG/JPG/WEBP) via local Tesseract OCR (bounded to 2 concurrent workers)
   if (
     file.mimetype.startsWith('image/') ||
     ['.png', '.jpg', '.jpeg', '.webp'].includes(ext)
   ) {
+    if (!ocrSemaphore.tryAcquire()) {
+      return {
+        fileName: file.originalname,
+        fileType: file.mimetype || 'image/png',
+        fileSizeBytes: file.size,
+        extractedText: '',
+        extractionMethod: 'metadata-only',
+      };
+    }
+
     try {
       const { createWorker } = await import('tesseract.js');
       const worker = await createWorker('spa+eng');
@@ -86,6 +99,8 @@ export async function extractAttachmentText(file: {
         extractedText: '',
         extractionMethod: 'metadata-only',
       };
+    } finally {
+      ocrSemaphore.release();
     }
   }
 

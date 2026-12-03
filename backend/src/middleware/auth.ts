@@ -16,16 +16,22 @@ declare global {
   }
 }
 
+let warnedWeakSecret = false;
+
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
     throw new Error('JWT_SECRET is not configured in environment variables.');
   }
+  if (!warnedWeakSecret && secret.length < 32) {
+    warnedWeakSecret = true;
+    console.warn('SECURITY WARNING: JWT_SECRET should be at least 32 characters long.');
+  }
   return secret;
 }
 
 export function signAuthToken(payload: AuthPayload): string {
-  return jwt.sign(payload, getJwtSecret(), { expiresIn: '30d' });
+  return jwt.sign(payload, getJwtSecret(), { algorithm: 'HS256', expiresIn: '30d' });
 }
 
 export async function requireAuth(
@@ -41,7 +47,9 @@ export async function requireAuth(
 
   const token = header.slice('Bearer '.length).trim();
   try {
-    const decoded = jwt.verify(token, getJwtSecret()) as AuthPayload;
+    const decoded = jwt.verify(token, getJwtSecret(), {
+      algorithms: ['HS256'],
+    }) as AuthPayload;
     const dbUser = await prisma.user.findUnique({
       where: { id: decoded.userId },
       select: { id: true, email: true, role: true },

@@ -1,19 +1,83 @@
-import { Router } from 'express';
+import path from 'path';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
 import { extractAttachmentText } from '../services/fileExtractor';
 import { runGroqBreakdown, runGroqRebalance } from '../services/aiAgent';
 
 const router = Router();
 router.use(requireAuth);
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024 }, // 8 MB max
+const aiUserLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 12,
+  keyGenerator: (req) => req.authUser?.userId || req.ip || 'anon',
+  message: 'Has alcanzado el límite temporal de análisis IA. Espera unos minutos e intenta de nuevo.',
 });
 
-router.post('/breakdown', upload.single('attachment'), async (req, res) => {
+const ALLOWED_EXTENSIONS = new Set([
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.txt',
+  '.md',
+  '.csv',
+]);
+
+const ALLOWED_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'application/octet-stream', // some mobile pickers omit MIME on .md/.txt
+]);
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 }, // 5 MB max
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mimeOk =
+      file.mimetype.startsWith('text/') ||
+      file.mimetype.startsWith('image/') ||
+      ALLOWED_MIME_TYPES.has(file.mimetype);
+    if (!ALLOWED_EXTENSIONS.has(ext) || !mimeOk) {
+      cb(new Error('Tipo de archivo no permitido. Usa PDF, PNG, JPG, WEBP o TXT/MD.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+function handleAttachmentUpload(req: Request, res: Response, next: NextFunction): void {
+  upload.single('attachment')(req, res, (err: unknown) => {
+    if (!err) {
+      next();
+      return;
+    }
+    if (err instanceof multer.MulterError) {
+      res.status(400).json({
+        error:
+          err.code === 'LIMIT_FILE_SIZE'
+            ? 'El archivo supera el límite máximo de 5 MB.'
+            : 'Error al procesar el archivo adjunto.',
+      });
+      return;
+    }
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Archivo adjunto inválido.',
+    });
+  });
+}
+
+router.post('/breakdown', aiUserLimiter, handleAttachmentUpload, async (req, res) => {
   try {
     const userId = req.authUser!.userId;
     const {
@@ -25,12 +89,22 @@ router.post('/breakdown', upload.single('attachment'), async (req, res) => {
       currentTimeHHmm: rawCurrentTime,
     } = req.body as Record<string, string>;
 
+    const cleanTitle = String(title).trim().slice(0, 200);
+    const cleanSubject = String(subjectName).trim().slice(0, 120) || 'Materia';
+    const cleanInstructions = String(instructionsText).trim().slice(0, 5000);
+    const cleanDueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(dueDate).trim())
+      ? String(dueDate).trim()
+      : new Date().toISOString().slice(0, 10);
+    const cleanTodayKey = /^\d{4}-\d{2}-\d{2}$/.test(String(todayKey).trim())
+      ? String(todayKey).trim()
+      : new Date().toISOString().slice(0, 10);
+
     const currentTimeHHmm =
       typeof rawCurrentTime === 'string' && /^\d{2}:\d{2}$/.test(rawCurrentTime.trim())
         ? rawCurrentTime.trim()
         : undefined;
 
-    if (!title.trim()) {
+    if (!cleanTitle) {
       res.status(400).json({ error: 'El título de la entrega es obligatorio.' });
       return;
     }
@@ -57,12 +131,12 @@ router.post('/breakdown', upload.single('attachment'), async (req, res) => {
       .join(', ');
 
     const proposal = await runGroqBreakdown({
-      todayKey,
+      todayKey: cleanTodayKey,
       currentTimeHHmm,
-      subjectName,
-      title: title.trim(),
-      dueDate,
-      instructionsText: instructionsText.trim(),
+      subjectName: cleanSubject,
+      title: cleanTitle,
+      dueDate: cleanDueDate,
+      instructionsText: cleanInstructions,
       extractedFile,
       scheduleSummary,
       leisureStart: config?.leisureStart ?? '17:00',
@@ -94,11 +168,14 @@ router.post('/breakdown', upload.single('attachment'), async (req, res) => {
   }
 });
 
-router.post('/rebalance', async (req, res) => {
+router.post('/rebalance', aiUserLimiter, async (req, res) => {
   try {
     const userId = req.authUser!.userId;
+    const rawToday = (req.body as { todayKey?: string })?.todayKey;
     const todayKey =
-      (req.body as { todayKey?: string })?.todayKey || new Date().toISOString().slice(0, 10);
+      typeof rawToday === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawToday.trim())
+        ? rawToday.trim()
+        : new Date().toISOString().slice(0, 10);
 
     const [config, deliveries, microTasks] = await Promise.all([
       prisma.userWellnessConfig.findUnique({ where: { userId } }),

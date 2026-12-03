@@ -13,7 +13,7 @@ npm run dev
 ```
 
 - Salud del servidor: `http://localhost:4000/api/health`
-- Cuenta Admin de pruebas creada por el seed: `admin@microplan.buap.mx` / `AdminMicroPlan2026!` (habilita el panel `Lab` en la app).
+- Cuenta Admin de pruebas: define `SEED_ADMIN_EMAIL` y `SEED_ADMIN_PASSWORD` (mín. 12 caracteres) en `backend/.env` antes de ejecutar `npm run db:seed` (habilita el panel `Lab` en la app).
 
 ## Activar Google OAuth real
 

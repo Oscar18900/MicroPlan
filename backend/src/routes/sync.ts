@@ -3,118 +3,150 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { buildUserSnapshot } from '../lib/snapshot';
 import { requireAuth } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
 
 const router = Router();
 router.use(requireAuth);
 
-const SyncSnapshotSchema = z.object({
+const syncUserLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: (req) => req.authUser?.userId || req.ip || 'anon',
+  message: 'Demasiadas sincronizaciones seguidas. Intenta en unos segundos.',
+});
+
+const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+const timeRegex = /^\d{2}:\d{2}$/;
+
+const AttachmentMetaSchema = z.object({
+  fileName: z.string().max(255),
+  fileType: z.string().max(120),
+  fileSizeBytes: z.number().int().min(0).max(20_000_000),
+  extractedExcerpt: z.string().max(1000).optional(),
+});
+
+export const SyncSnapshotSchema = z.object({
   user: z.object({
     name: z.string().min(1).max(100),
     career: z.string().max(150),
     semester: z.string().max(40),
-    xp: z.number().int().min(0),
-    level: z.number().int().min(1),
-    currentStreak: z.number().int().min(0),
-    bestStreak: z.number().int().min(0),
-    lastStreakDate: z.string().nullable(),
+    xp: z.number().int().min(0).max(10_000_000),
+    level: z.number().int().min(1).max(10_000),
+    currentStreak: z.number().int().min(0).max(10_000),
+    bestStreak: z.number().int().min(0).max(10_000),
+    lastStreakDate: z.string().regex(dateRegex).nullable(),
     onboardingCompleted: z.boolean(),
   }),
   config: z
     .object({
-      sleepGoalHours: z.number(),
-      curfewAlertTime: z.string(),
-      bedtimeLimitTime: z.string(),
+      sleepGoalHours: z.number().min(4).max(12),
+      curfewAlertTime: z.string().regex(timeRegex),
+      bedtimeLimitTime: z.string().regex(timeRegex),
       shieldRigidity: z.enum(['soft', 'balanced', 'strict']),
-      emergencyMinutes: z.number().int(),
-      emergencyWeeklyQuota: z.number().int(),
-      emergencyUsedThisWeek: z.number().int(),
-      emergencyWeekStart: z.string(),
-      dailyCapacityMinutes: z.number().int(),
-      leisureDays: z.array(z.number().int()),
-      leisureStart: z.string(),
-      leisureEnd: z.string(),
-      leisureTags: z.array(z.string()),
+      emergencyMinutes: z.number().int().min(15).max(120),
+      emergencyWeeklyQuota: z.number().int().min(0).max(14),
+      emergencyUsedThisWeek: z.number().int().min(0).max(14),
+      emergencyWeekStart: z.string().regex(dateRegex),
+      dailyCapacityMinutes: z.number().int().min(30).max(720),
+      leisureDays: z.array(z.number().int().min(1).max(7)).max(7),
+      leisureStart: z.string().regex(timeRegex),
+      leisureEnd: z.string().regex(timeRegex),
+      leisureTags: z.array(z.string().max(40)).max(20),
     })
     .nullable(),
-  subjects: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      colorHex: z.string(),
-    })
-  ),
-  classBlocks: z.array(
-    z.object({
-      id: z.string(),
-      subjectId: z.string(),
-      dayOfWeek: z.number().int().min(1).max(5),
-      startTime: z.string(),
-      endTime: z.string(),
-      label: z.string(),
-    })
-  ),
-  deliveries: z.array(
-    z.object({
-      id: z.string(),
-      subjectId: z.string(),
-      title: z.string(),
-      inferredType: z.string(),
-      dueDate: z.string(),
-      instructionsText: z.string(),
-      attachmentMeta: z.record(z.unknown()).optional(),
-      createdVia: z.string(),
-      status: z.string(),
-      completionBonusAwarded: z.boolean().optional(),
-      createdAt: z.string(),
-    })
-  ),
-  microTasks: z.array(
-    z.object({
-      id: z.string(),
-      deliveryId: z.string(),
-      title: z.string(),
-      scheduledDate: z.string(),
-      scheduledSlot: z.string().default(''),
-      estimatedMinutes: z.number().int().min(0),
-      usePomodoro: z.boolean().optional(),
-      blocksCount: z.number().int().min(0),
-      status: z.string(),
-      completedVia: z.string().nullable(),
-      completedAt: z.string().nullable(),
-      rationale: z.string().optional(),
-    })
-  ),
-  focusSessions: z.array(
-    z.object({
-      id: z.string(),
-      microTaskId: z.string().nullable(),
-      plannedMinutes: z.number().int(),
-      actualMinutes: z.number().int(),
-      completed: z.boolean(),
-      exitInterruptionsCount: z.number().int(),
-      ambientSound: z.string(),
-      startedAt: z.string(),
-      endedAt: z.string(),
-    })
-  ),
-  sleepLogs: z.array(
-    z.object({
-      id: z.string(),
-      date: z.string(),
-      sleptHours: z.number(),
-      respectedCurfew: z.boolean(),
-      usedEmergency: z.boolean(),
-      emergencyMinutesUsed: z.number().int(),
-      xpAwarded: z.boolean().optional(),
-    })
-  ),
-  badgeUnlocks: z.array(
-    z.object({
-      id: z.string(),
-      badgeCode: z.string(),
-      unlockedAt: z.string(),
-    })
-  ),
+  subjects: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        name: z.string().min(1).max(120),
+        colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+      })
+    )
+    .max(50),
+  classBlocks: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        subjectId: z.string().min(1).max(100),
+        dayOfWeek: z.number().int().min(1).max(5),
+        startTime: z.string().regex(timeRegex),
+        endTime: z.string().regex(timeRegex),
+        label: z.string().max(120),
+      })
+    )
+    .max(150),
+  deliveries: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        subjectId: z.string().min(1).max(100),
+        title: z.string().min(1).max(200),
+        inferredType: z.string().max(30),
+        dueDate: z.string().regex(dateRegex),
+        instructionsText: z.string().max(5000),
+        attachmentMeta: AttachmentMetaSchema.nullable().optional(),
+        createdVia: z.string().max(20),
+        status: z.string().max(30),
+        completionBonusAwarded: z.boolean().optional(),
+        createdAt: z.string().max(64),
+      })
+    )
+    .max(100),
+  microTasks: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        deliveryId: z.string().min(1).max(100),
+        title: z.string().min(1).max(250),
+        scheduledDate: z.string().regex(dateRegex),
+        scheduledSlot: z.union([z.literal(''), z.string().regex(timeRegex)]).default(''),
+        estimatedMinutes: z.number().int().min(0).max(480),
+        usePomodoro: z.boolean().optional(),
+        blocksCount: z.number().int().min(0).max(20),
+        status: z.string().max(30),
+        completedVia: z.string().max(20).nullable(),
+        completedAt: z.string().max(64).nullable(),
+        rationale: z.string().max(400).nullable().optional(),
+      })
+    )
+    .max(500),
+  focusSessions: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        microTaskId: z.string().max(100).nullable(),
+        plannedMinutes: z.number().int().min(1).max(240),
+        actualMinutes: z.number().int().min(0).max(240),
+        completed: z.boolean(),
+        exitInterruptionsCount: z.number().int().min(0).max(500),
+        ambientSound: z.string().max(30),
+        startedAt: z.string().max(64),
+        endedAt: z.string().max(64),
+      })
+    )
+    .max(1000),
+  sleepLogs: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        date: z.string().regex(dateRegex),
+        sleptHours: z.number().min(0).max(24),
+        respectedCurfew: z.boolean(),
+        usedEmergency: z.boolean(),
+        emergencyMinutesUsed: z.number().int().min(0).max(240),
+        xpAwarded: z.boolean().optional(),
+      })
+    )
+    .max(366),
+  badgeUnlocks: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        badgeCode: z.string().max(40),
+        unlockedAt: z.string().max(64),
+      })
+    )
+    .max(20),
 });
 
 router.get('/bootstrap', async (req, res) => {
@@ -126,7 +158,7 @@ router.get('/bootstrap', async (req, res) => {
   res.json({ snapshot });
 });
 
-router.put('/sync/snapshot', async (req, res) => {
+router.put('/sync/snapshot', syncUserLimiter, async (req, res) => {
   const parsed = SyncSnapshotSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Formato de sincronización inválido.' });
