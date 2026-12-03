@@ -214,7 +214,7 @@ export function NewDeliveryScreen() {
   };
 
   return (
-    <div className="space-y-4 px-4 py-5">
+    <div className="space-y-4 px-4 py-5 md:mx-auto md:max-w-2xl">
       <div className="flex items-center justify-between">
         <button
           type="button"

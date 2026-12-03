@@ -115,7 +115,9 @@ export function ProfileScreen() {
         </span>
       </div>
 
-      {/* Identity Card */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        <div className="space-y-4 lg:col-span-5">
+          {/* Identity Card */}
       <section className="flex items-center gap-3.5 rounded-3xl border border-[#E5E7F3] bg-white p-4 shadow-2xs">
         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#2563EB] text-base font-extrabold text-white">
           {initials || 'MP'}
@@ -212,8 +214,10 @@ export function ProfileScreen() {
           Editar
         </button>
       </section>
+        </div>
 
-      {/* Sleep Hygiene, Rigidity & Emergency Mode Settings */}
+        <div className="space-y-4 lg:col-span-7">
+          {/* Sleep Hygiene, Rigidity & Emergency Mode Settings */}
       <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 space-y-4">
         <h2 className="text-sm font-extrabold text-[#131B2E] flex items-center gap-1.5">
           <Moon className="h-4 w-4 text-[#006A63]" />
@@ -366,6 +370,8 @@ export function ProfileScreen() {
         <LogOut className="h-4 w-4" />
         Cerrar sesión local
       </button>
+        </div>
+      </div>
 
       <EditLeisureModal
         open={showLeisureModal}

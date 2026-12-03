@@ -22,5 +22,3 @@ services:
         value: openai/gpt-oss-20b
       - key: GOOGLE_CLIENT_ID
         sync: false
-      - key: ADMIN_EMAILS
-        value: admin@microplan.buap.mx

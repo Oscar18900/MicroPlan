@@ -13,7 +13,7 @@ npm run dev
 ```
 
 - Salud del servidor: `http://localhost:4000/api/health`
-- Cuenta Admin de pruebas: define `SEED_ADMIN_EMAIL` y `SEED_ADMIN_PASSWORD` (mín. 12 caracteres) en `backend/.env` antes de ejecutar `npm run db:seed` (habilita el panel `Lab` en la app).
+- Registro de usuarios: todas las cuentas creadas (locales o por Google) tienen rol `student`. El seed solo limpia cuentas administrativas heredadas (`npm run db:seed`).
 
 ## Activar Google OAuth real
 

@@ -26,7 +26,7 @@ export function AiAnalyzingScreen() {
   }, [minDelayDone, pendingAiDraft, setPlanSubView]);
 
   return (
-    <div className="space-y-5 px-4 py-8">
+    <div className="space-y-5 px-4 py-8 md:mx-auto md:max-w-xl">
       <div className="flex items-center justify-between">
         <button
           type="button"

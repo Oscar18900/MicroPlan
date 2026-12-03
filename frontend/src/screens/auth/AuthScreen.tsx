@@ -145,8 +145,8 @@ export function AuthScreen() {
   const passInvalid = touched.password && password.length < 6;
 
   return (
-    <div className="min-h-dvh w-full bg-[#EAEDFF]/60 flex justify-center">
-      <div className="flex min-h-dvh w-full max-w-[430px] flex-col justify-center bg-[#FAF8FF] px-5 pt-[calc(32px+env(safe-area-inset-top,0px))] pb-8 shadow-[0_0_40px_rgba(19,27,46,0.08)]">
+    <div className="min-h-dvh w-full bg-[#EAEDFF]/60 flex justify-center md:items-center md:p-6">
+      <div className="flex min-h-dvh w-full max-w-[430px] flex-col justify-center bg-[#FAF8FF] px-5 pt-[calc(32px+env(safe-area-inset-top,0px))] pb-8 shadow-[0_0_40px_rgba(19,27,46,0.08)] md:min-h-0 md:max-w-[480px] md:rounded-3xl md:border md:border-[#E5E7F3] md:bg-white md:p-8">
         {/* Hero Brand matching Figma 01.1 / 01.2 */}
         <div className="flex flex-col items-center text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2563EB] shadow-md shadow-[#2563EB]/25">

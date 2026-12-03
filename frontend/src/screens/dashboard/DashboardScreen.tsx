@@ -102,8 +102,10 @@ export function DashboardScreen() {
         </button>
       </div>
 
-      {/* Level & XP Card */}
-      <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 shadow-2xs">
+      {/* Cards responsive grid (single column on mobile, balanced 12-col on desktop) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+        {/* Level & XP Card */}
+        <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 shadow-2xs lg:order-1 lg:col-span-6 lg:flex lg:flex-col lg:justify-center">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#E5EEFF] text-[#2563EB]">
@@ -131,7 +133,7 @@ export function DashboardScreen() {
       </section>
 
       {/* Streak + 3 KPIs Card */}
-      <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 shadow-2xs space-y-4">
+      <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 shadow-2xs space-y-4 lg:order-3 lg:col-span-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#E6F7EC] text-[#117E3B]">
@@ -189,7 +191,7 @@ export function DashboardScreen() {
       </section>
 
       {/* Single Hero "Siguiente Paso" Card (never duplicates full task list) */}
-      <section className="rounded-3xl border border-[#2563EB]/20 bg-white p-4 shadow-sm">
+      <section className="rounded-3xl border border-[#2563EB]/20 bg-white p-4 shadow-sm lg:order-4 lg:col-span-7">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <span className="rounded-full bg-[#E5EEFF] px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-[#004AC6] uppercase">
@@ -307,7 +309,7 @@ export function DashboardScreen() {
       </section>
 
       {/* Protected Leisure Compact Card */}
-      <section className="flex items-center justify-between rounded-3xl border border-[#006A63]/20 bg-[#E2F7F5]/75 p-4">
+      <section className="flex items-center justify-between rounded-3xl border border-[#006A63]/20 bg-[#E2F7F5]/75 p-4 lg:order-2 lg:col-span-6">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#006A63] text-white">
             <ShieldCheck className="h-4 w-4" />
@@ -331,6 +333,7 @@ export function DashboardScreen() {
           Wellness →
         </button>
       </section>
+      </div>
     </div>
   );
 }

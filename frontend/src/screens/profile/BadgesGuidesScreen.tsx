@@ -74,7 +74,7 @@ export function BadgesGuidesScreen() {
         <span className="block px-1 text-[11px] font-extrabold tracking-wide text-[#737686] uppercase">
           Logros desbloqueables
         </span>
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
           {badges.map((b) => {
             const Icon = ICON_MAP[b.def.icon] ?? Award;
             return (
@@ -117,18 +117,20 @@ export function BadgesGuidesScreen() {
         <span className="block px-1 text-[11px] font-extrabold tracking-wide text-[#737686] uppercase">
           Guías rápidas (&lt; 30 seg)
         </span>
-        {QUICK_GUIDES.map((g) => (
-          <details
-            key={g.q}
-            className="rounded-2xl border border-[#E5E7F3] bg-white px-4 py-3 text-xs"
-          >
-            <summary className="cursor-pointer font-extrabold text-[#131B2E] list-none flex items-center justify-between">
-              <span>{g.q}</span>
-              <span className="text-[#2563EB]">+</span>
-            </summary>
-            <p className="mt-2 leading-relaxed text-[#434655]">{g.a}</p>
-          </details>
-        ))}
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 md:items-start">
+          {QUICK_GUIDES.map((g) => (
+            <details
+              key={g.q}
+              className="rounded-2xl border border-[#E5E7F3] bg-white px-4 py-3 text-xs"
+            >
+              <summary className="cursor-pointer font-extrabold text-[#131B2E] list-none flex items-center justify-between">
+                <span>{g.q}</span>
+                <span className="text-[#2563EB]">+</span>
+              </summary>
+              <p className="mt-2 leading-relaxed text-[#434655]">{g.a}</p>
+            </details>
+          ))}
+        </div>
       </section>
     </div>
   );

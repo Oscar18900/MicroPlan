@@ -168,7 +168,7 @@ export function FocusScreen() {
   // 04.3 Regenerative Break View
   if (isBreak) {
     return (
-      <div className="space-y-5 px-4 py-5">
+      <div className="space-y-5 px-4 py-5 md:mx-auto md:max-w-lg">
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-extrabold text-[#131B2E]">Pausa</h1>
           <span className="rounded-full bg-[#E2F7F5] px-3 py-1 text-xs font-bold text-[#006A63]">
@@ -271,7 +271,9 @@ export function FocusScreen() {
         </button>
       </div>
 
-      {/* Duration selector (25m / 45m / 50m only — break triggers after completing a block) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        <div className="space-y-4 lg:col-span-7">
+          {/* Duration selector (25m / 45m / 50m only — break triggers after completing a block) */}
       <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#EAEDFF] p-1">
         {[
           { mins: 25, label: '25m' },
@@ -430,8 +432,10 @@ export function FocusScreen() {
           </button>
         ) : null}
       </section>
+        </div>
 
-      {/* Conscious Friction Shield info card */}
+        <div className="space-y-4 lg:col-span-5">
+          {/* Conscious Friction Shield info card */}
       <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-extrabold text-[#131B2E] flex items-center gap-1.5">
@@ -569,6 +573,8 @@ export function FocusScreen() {
           })}
         </div>
       </section>
+        </div>
+      </div>
     </div>
   );
 }

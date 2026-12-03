@@ -252,7 +252,7 @@ export function PlanScreen() {
           </button>
         </section>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:items-start">
           {filteredDeliveries.map((del) => {
             const sub = subjectMap.get(del.subjectId);
             const tasks = microTasks

@@ -52,13 +52,7 @@ const GoogleAuthSchema = z.object({
   idToken: z.string().min(10),
 });
 
-function resolveRoleForEmail(email: string): 'admin' | 'student' {
-  const admins = (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  return admins.includes(email.toLowerCase()) ? 'admin' : 'student';
-}
+
 
 router.post('/register', registerIpLimiter, async (req, res) => {
   const parsed = RegisterSchema.safeParse(req.body);
@@ -75,7 +69,7 @@ router.post('/register', registerIpLimiter, async (req, res) => {
   }
 
   const passwordHash = await bcrypt.hash(password, 12);
-  const role = resolveRoleForEmail(email);
+  const role = 'student' as const;
 
   const user = await prisma.user.create({
     data: {
@@ -165,7 +159,7 @@ router.post('/google', googleIpLimiter, async (req, res) => {
     });
 
     if (!user) {
-      const role = resolveRoleForEmail(email);
+      const role = 'student' as const;
       user = await prisma.user.create({
         data: {
           name,

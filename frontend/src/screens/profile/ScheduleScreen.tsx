@@ -166,8 +166,9 @@ export function ScheduleScreen({
         </button>
       </div>
 
-      {/* Proportional Hourly Timetable (07:00 - 21:00) */}
-      <section className="rounded-3xl border border-[#E5E7F3] bg-white p-3 space-y-2.5 shadow-2xs">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        {/* Proportional Hourly Timetable (07:00 - 21:00) */}
+        <section className="rounded-3xl border border-[#E5E7F3] bg-white p-3 space-y-2.5 shadow-2xs lg:col-span-7">
         <div className="flex items-center justify-between px-1">
           <span className="text-[11px] font-bold text-[#434655]">
             {weeklyHours.toFixed(1)} hrs ocupadas/semana · Sin empalmes
@@ -364,7 +365,7 @@ export function ScheduleScreen({
       </section>
 
       {/* Registered Subjects & Fixed Activities */}
-      <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 space-y-3 shadow-2xs">
+      <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 space-y-3 shadow-2xs lg:col-span-5">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-extrabold text-[#131B2E]">
             Materias y actividades registradas
@@ -488,6 +489,7 @@ export function ScheduleScreen({
           </div>
         )}
       </section>
+      </div>
 
       <AddClassModal
         open={showAddModal}

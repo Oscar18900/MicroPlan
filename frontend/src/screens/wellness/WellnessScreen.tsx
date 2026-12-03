@@ -77,7 +77,8 @@ export function WellnessScreen() {
         </span>
       </div>
 
-      {/* Weekly Sleep Chart */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+        {/* Weekly Sleep Chart */}
       <section className="rounded-3xl border border-[#E5E7F3] bg-white p-4 space-y-3 shadow-2xs">
         <div className="flex items-center justify-between">
           <div>
@@ -260,6 +261,7 @@ export function WellnessScreen() {
           </p>
         )}
       </section>
+      </div>
 
       <EditLeisureModal
         open={showLeisureModal}
