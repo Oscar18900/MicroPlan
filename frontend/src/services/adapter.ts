@@ -3,9 +3,10 @@ import { apiAiBreakdown, getAuthToken } from './apiClient';
 import {
   computeRebalancePlan,
   generateLocalBreakdown,
+  sanitizeBreakdownSchedule,
   type BreakdownInput,
 } from './localAiPlanner';
-import { getClockOverride, getTodayKey } from './timeService';
+import { getClockOverride, getCurrentHHmm, getTodayKey } from './timeService';
 
 /**
  * Hybrid AI Planner Adapter:
@@ -34,11 +35,12 @@ class HybridAiPlannerAdapter implements AiPlannerAdapter {
         formData.append('dueDate', input.dueDate);
         formData.append('instructionsText', input.instructionsText);
         formData.append('todayKey', getTodayKey());
+        formData.append('currentTimeHHmm', getCurrentHHmm());
         if (input.attachmentFile) {
           formData.append('attachment', input.attachmentFile);
         }
         const { proposal } = await apiAiBreakdown(formData);
-        return { ...proposal, provider: 'groq' };
+        return sanitizeBreakdownSchedule({ ...proposal, provider: 'groq' }, input);
       } catch (err) {
         console.warn('Groq backend unavailable, falling back to local planner:', err);
       }

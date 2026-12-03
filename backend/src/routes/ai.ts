@@ -22,7 +22,13 @@ router.post('/breakdown', upload.single('attachment'), async (req, res) => {
       dueDate = new Date().toISOString().slice(0, 10),
       instructionsText = '',
       todayKey = new Date().toISOString().slice(0, 10),
+      currentTimeHHmm: rawCurrentTime,
     } = req.body as Record<string, string>;
+
+    const currentTimeHHmm =
+      typeof rawCurrentTime === 'string' && /^\d{2}:\d{2}$/.test(rawCurrentTime.trim())
+        ? rawCurrentTime.trim()
+        : undefined;
 
     if (!title.trim()) {
       res.status(400).json({ error: 'El título de la entrega es obligatorio.' });
@@ -52,6 +58,7 @@ router.post('/breakdown', upload.single('attachment'), async (req, res) => {
 
     const proposal = await runGroqBreakdown({
       todayKey,
+      currentTimeHHmm,
       subjectName,
       title: title.trim(),
       dueDate,

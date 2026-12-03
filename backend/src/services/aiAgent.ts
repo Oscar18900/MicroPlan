@@ -34,24 +34,98 @@ function getGroqClient(): Groq {
   return new Groq({ apiKey });
 }
 
+function timeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function minutesToHHmm(mins: number): string {
+  const normalized = ((mins % 1440) + 1440) % 1440;
+  const h = Math.floor(normalized / 60);
+  const m = normalized % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function addDaysYYYYMMDD(baseYYYYMMDD: string, days: number): string {
+  const [y, m, d] = baseYYYYMMDD.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
 function clampDate(dateStr: string, minDate: string, maxDate: string): string {
   if (dateStr < minDate) return minDate;
   if (dateStr > maxDate) return maxDate;
   return dateStr;
 }
 
-function sanitizeSlot(slot: string, curfewHHmm: string, leisureStart: string, leisureEnd: string): string {
-  if (slot >= leisureStart && slot < leisureEnd) {
-    return leisureEnd;
+function sanitizeSlotAndDate(params: {
+  dayDate: string;
+  slot: string;
+  durationMin: number;
+  todayKey: string;
+  minScheduleDate: string;
+  safeMaxDate: string;
+  earliestTodayMin: number;
+  effectiveCurfewMin: number;
+  leisureStart: string;
+  leisureEnd: string;
+}): { dayDate: string; suggestedTimeSlot: string } {
+  let dayDate = clampDate(params.dayDate, params.minScheduleDate, params.safeMaxDate);
+  let slot = params.slot;
+
+  if (slot >= params.leisureStart && slot < params.leisureEnd) {
+    slot = params.leisureEnd;
   }
-  if (slot >= curfewHHmm) {
-    return '19:30';
+
+  const slotMins = timeToMinutes(slot);
+  const leisureStartMin = timeToMinutes(params.leisureStart);
+  const leisureEndMin = timeToMinutes(params.leisureEnd);
+
+  if (dayDate === params.todayKey) {
+    if (
+      slotMins < params.earliestTodayMin ||
+      slotMins + params.durationMin > params.effectiveCurfewMin
+    ) {
+      let candidate = params.earliestTodayMin;
+      if (candidate < leisureEndMin && candidate + params.durationMin > leisureStartMin) {
+        candidate = leisureEndMin;
+      }
+      if (candidate + params.durationMin <= params.effectiveCurfewMin) {
+        slot = minutesToHHmm(candidate);
+      } else {
+        const tomorrow = addDaysYYYYMMDD(params.todayKey, 1);
+        if (tomorrow <= params.safeMaxDate) {
+          dayDate = tomorrow;
+          let tomorrowStart = 9 * 60;
+          if (
+            tomorrowStart < leisureEndMin &&
+            tomorrowStart + params.durationMin > leisureStartMin
+          ) {
+            tomorrowStart = leisureEndMin;
+          }
+          slot = minutesToHHmm(tomorrowStart);
+        } else {
+          slot = minutesToHHmm(Math.min(23 * 60 + 30, Math.max(params.earliestTodayMin, 8 * 60)));
+        }
+      }
+    }
+  } else if (slotMins + params.durationMin > params.effectiveCurfewMin) {
+    let candidate = 19 * 60;
+    if (candidate + params.durationMin > params.effectiveCurfewMin) {
+      candidate = Math.max(8 * 60, params.effectiveCurfewMin - params.durationMin);
+    }
+    if (candidate < leisureEndMin && candidate + params.durationMin > leisureStartMin) {
+      candidate = Math.max(8 * 60, leisureStartMin - params.durationMin);
+    }
+    slot = minutesToHHmm(candidate);
   }
-  return slot;
+
+  return { dayDate, suggestedTimeSlot: slot };
 }
 
 export interface AgentBreakdownRequest {
   todayKey: string;
+  currentTimeHHmm?: string;
   subjectName: string;
   title: string;
   dueDate: string;
@@ -100,10 +174,31 @@ REGLA ÉTICA INQUEBRANTABLE:
     .filter(Boolean)
     .join('\n\n');
 
+  const curfewMinRaw = timeToMinutes(input.curfewAlertTime);
+  const effectiveCurfewMin = curfewMinRaw < 6 * 60 ? 23 * 60 + 30 : curfewMinRaw;
+  const nowMins = input.currentTimeHHmm ? timeToMinutes(input.currentTimeHHmm) : null;
+  const earliestTodayMin =
+    nowMins === null
+      ? 8 * 60
+      : nowMins < 6 * 60
+        ? 8 * 60
+        : Math.ceil((nowMins + 15) / 15) * 15;
+  const safeMaxDate = input.dueDate >= input.todayKey ? input.dueDate : input.todayKey;
+  const minScheduleDate =
+    safeMaxDate > input.todayKey && earliestTodayMin + 25 > effectiveCurfewMin
+      ? addDaysYYYYMMDD(input.todayKey, 1)
+      : input.todayKey;
+
+  const timeConstraintNote = input.currentTimeHHmm
+    ? minScheduleDate > input.todayKey
+      ? `Hora actual del estudiante: ${input.currentTimeHHmm}. Como ya está cerca o pasó su hora de desconexión (${input.curfewAlertTime}), NO agendes ninguna micro-meta hoy (${input.todayKey}); empieza a agendar desde ${minScheduleDate} en horarios diurnos (>= 08:00).`
+      : `Hora actual del estudiante: ${input.currentTimeHHmm}. PROHIBIDO agendar micro-metas hoy (${input.todayKey}) en horas pasadas; cualquier bloque de hoy debe iniciar a las ${minutesToHHmm(earliestTodayMin)} o después, y terminar antes de ${input.curfewAlertTime}.`
+    : '';
+
   const userPrompt = `Fecha actual: ${input.todayKey}
-Materia: ${input.subjectName}
+${timeConstraintNote ? `${timeConstraintNote}\n` : ''}Materia: ${input.subjectName}
 Título de la entrega: ${input.title}
-Fecha límite: ${input.dueDate < input.todayKey ? input.todayKey : input.dueDate}
+Fecha límite: ${safeMaxDate}
 Horario de clases ocupado: ${input.scheduleSummary || 'Sin clases fijas cargadas'}
 Ocio Protegido (prohibido agendar tareas): ${input.leisureStart} a ${input.leisureEnd}
 Toque de queda nocturno: ${input.curfewAlertTime}
@@ -131,21 +226,35 @@ ${combinedInstructions || 'No se adjuntaron instrucciones adicionales; infiere l
       const parsedJson = JSON.parse(content);
       const validated = GroqBreakdownSchema.parse(parsedJson);
 
-      const safeMaxDate = input.dueDate >= input.todayKey ? input.dueDate : input.todayKey;
-      const microTasks = validated.microTasks.map((m, idx) => ({
-        tempId: `groq_${Date.now().toString(36)}_${idx}`,
-        title: m.title.trim(),
-        dayDate: clampDate(m.dayDate, input.todayKey, safeMaxDate),
-        suggestedTimeSlot: sanitizeSlot(
-          m.suggestedTimeSlot,
-          input.curfewAlertTime,
-          input.leisureStart,
-          input.leisureEnd
-        ),
-        estimatedMinutes: m.estimatedMinutes,
-        blocksCount: m.estimatedMinutes === 50 ? 2 : 1,
-        rationale: m.rationale.trim(),
-      }));
+      const microTasks = validated.microTasks
+        .map((m, idx) => {
+          const normalized = sanitizeSlotAndDate({
+            dayDate: m.dayDate,
+            slot: m.suggestedTimeSlot,
+            durationMin: m.estimatedMinutes,
+            todayKey: input.todayKey,
+            minScheduleDate,
+            safeMaxDate,
+            earliestTodayMin,
+            effectiveCurfewMin,
+            leisureStart: input.leisureStart,
+            leisureEnd: input.leisureEnd,
+          });
+          return {
+            tempId: `groq_${Date.now().toString(36)}_${idx}`,
+            title: m.title.trim(),
+            dayDate: normalized.dayDate,
+            suggestedTimeSlot: normalized.suggestedTimeSlot,
+            estimatedMinutes: m.estimatedMinutes,
+            blocksCount: m.estimatedMinutes === 50 ? 2 : 1,
+            rationale: m.rationale.trim(),
+          };
+        })
+        .sort((a, b) =>
+          a.dayDate === b.dayDate
+            ? a.suggestedTimeSlot.localeCompare(b.suggestedTimeSlot)
+            : a.dayDate.localeCompare(b.dayDate)
+        );
 
       const totalEstimatedMinutes = microTasks.reduce((sum, m) => sum + m.estimatedMinutes, 0);
       const totalBlocks = microTasks.reduce((sum, m) => sum + m.blocksCount, 0);

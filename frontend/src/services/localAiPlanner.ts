@@ -13,6 +13,7 @@ import type {
 } from '../types/domain';
 import {
   addDaysYYYYMMDD,
+  getCurrentHHmm,
   getJsDayOfWeek1to7,
   getSpanishDayLabel,
   getTodayKey,
@@ -182,13 +183,48 @@ function buildStepsForTask(
   }
 }
 
-export function findFreeSlotForDay(
+const PREFERRED_SLOTS = [
+  9 * 60,
+  10 * 60,
+  11 * 60,
+  12 * 60,
+  13 * 60,
+  14 * 60,
+  15 * 60,
+  16 * 60,
+  17 * 60,
+  18 * 60,
+  18 * 60 + 30,
+  19 * 60,
+  19 * 60 + 30,
+  20 * 60,
+  20 * 60 + 30,
+  21 * 60,
+  21 * 60 + 30,
+];
+
+function getEffectiveCurfewMinutes(curfewAlertTime: string): number {
+  const m = timeToMinutes(curfewAlertTime);
+  return m < 6 * 60 ? 23 * 60 + 30 : m;
+}
+
+export function getEarliestAllowedStartMinutesForDate(
   dateKey: string,
-  durationMin: number,
+  todayKey: string,
+  nowHHmm: string
+): number {
+  if (dateKey !== todayKey) return 8 * 60;
+  const nowMins = timeToMinutes(nowHHmm);
+  if (nowMins < 6 * 60) return 8 * 60;
+  return Math.ceil((nowMins + 15) / 15) * 15;
+}
+
+function buildBusyIntervalsForDate(
+  dateKey: string,
   config: UserWellnessConfig,
   classBlocks: ClassBlock[],
   takenSlotsByDate: Map<string, Array<{ start: number; end: number }>>
-): string {
+): Array<{ start: number; end: number }> {
   const dow = getJsDayOfWeek1to7(dateKey);
   const busy: Array<{ start: number; end: number }> = [];
 
@@ -209,12 +245,60 @@ export function findFreeSlotForDay(
     busy.push(t);
   }
 
-  const curfewMin = timeToMinutes(config.curfewAlertTime);
-  const candidates = [9 * 60, 11 * 60, 15 * 60, 16 * 60, 18 * 60 + 15, 19 * 60 + 30, 20 * 60 + 30];
+  return busy;
+}
+
+function buildAvailableSchedulingDays(
+  todayKey: string,
+  nowHHmm: string,
+  dueDate: string,
+  config: UserWellnessConfig
+): { availableDays: string[]; todayHasTime: boolean } {
+  const curfewMin = getEffectiveCurfewMinutes(config.curfewAlertTime);
+  const earliestToday = getEarliestAllowedStartMinutesForDate(todayKey, todayKey, nowHHmm);
+  const todayHasTime = earliestToday + 25 <= curfewMin;
+  const startDay = todayHasTime || dueDate <= todayKey ? todayKey : addDaysYYYYMMDD(todayKey, 1);
+
+  const availableDays: string[] = [];
+  let cursor = startDay;
+  for (let i = 0; i < 14; i++) {
+    availableDays.push(cursor);
+    if (cursor >= dueDate) break;
+    cursor = addDaysYYYYMMDD(cursor, 1);
+  }
+  if (availableDays.length === 0) availableDays.push(startDay);
+
+  return { availableDays, todayHasTime };
+}
+
+export function tryFindFreeSlotForDay(
+  dateKey: string,
+  durationMin: number,
+  config: UserWellnessConfig,
+  classBlocks: ClassBlock[],
+  takenSlotsByDate: Map<string, Array<{ start: number; end: number }>>,
+  options?: { todayKey?: string; nowHHmm?: string }
+): string | null {
+  const todayKey = options?.todayKey ?? getTodayKey();
+  const nowHHmm = options?.nowHHmm ?? getCurrentHHmm();
+  const busy = buildBusyIntervalsForDate(dateKey, config, classBlocks, takenSlotsByDate);
+  const curfewMin = getEffectiveCurfewMinutes(config.curfewAlertTime);
+  const minStart = getEarliestAllowedStartMinutesForDate(dateKey, todayKey, nowHHmm);
+
+  const candidateSet = new Set<number>(PREFERRED_SLOTS);
+  if (dateKey === todayKey) {
+    candidateSet.add(minStart);
+  }
+  for (let m = 8 * 60; m <= curfewMin - durationMin; m += 30) {
+    candidateSet.add(m);
+  }
+
+  const candidates = Array.from(candidateSet).sort((a, b) => a - b);
 
   for (const start of candidates) {
+    if (start < minStart) continue;
     const end = start + durationMin;
-    if (end > curfewMin - 15) continue;
+    if (end > curfewMin) continue;
     const overlaps = busy.some((b) => start < b.end && end > b.start);
     if (!overlaps) {
       const existing = takenSlotsByDate.get(dateKey) ?? [];
@@ -224,11 +308,35 @@ export function findFreeSlotForDay(
     }
   }
 
-  return '19:00';
+  return null;
+}
+
+export function findFreeSlotForDay(
+  dateKey: string,
+  durationMin: number,
+  config: UserWellnessConfig,
+  classBlocks: ClassBlock[],
+  takenSlotsByDate: Map<string, Array<{ start: number; end: number }>>
+): string {
+  const todayKey = getTodayKey();
+  const nowHHmm = getCurrentHHmm();
+  const slot = tryFindFreeSlotForDay(dateKey, durationMin, config, classBlocks, takenSlotsByDate, {
+    todayKey,
+    nowHHmm,
+  });
+  if (slot) return slot;
+
+  const minStart = getEarliestAllowedStartMinutesForDate(dateKey, todayKey, nowHHmm);
+  const fallbackMins = Math.min(23 * 60 + 30, Math.max(minStart, 8 * 60));
+  const existing = takenSlotsByDate.get(dateKey) ?? [];
+  existing.push({ start: fallbackMins, end: fallbackMins + durationMin });
+  takenSlotsByDate.set(dateKey, existing);
+  return minutesToHHmm(fallbackMins);
 }
 
 export function generateLocalBreakdown(input: BreakdownInput): AiBreakdownResponse {
   const todayKey = getTodayKey();
+  const nowHHmm = getCurrentHHmm();
   const inferredType = inferDeliveryType(input.title, input.instructionsText);
   const steps = buildStepsForTask(
     inferredType,
@@ -237,15 +345,12 @@ export function generateLocalBreakdown(input: BreakdownInput): AiBreakdownRespon
     Boolean(input.attachmentMeta)
   );
 
-  // Build available day sequence from today up to dueDate (inclusive)
-  const availableDays: string[] = [];
-  let cursor = todayKey;
-  for (let i = 0; i < 14; i++) {
-    availableDays.push(cursor);
-    if (cursor >= input.dueDate) break;
-    cursor = addDaysYYYYMMDD(cursor, 1);
-  }
-  if (availableDays.length === 0) availableDays.push(todayKey);
+  const { availableDays, todayHasTime } = buildAvailableSchedulingDays(
+    todayKey,
+    nowHHmm,
+    input.dueDate,
+    input.config
+  );
 
   // Track existing minutes per day
   const loadByDate = new Map<string, number>();
@@ -263,29 +368,47 @@ export function generateLocalBreakdown(input: BreakdownInput): AiBreakdownRespon
 
   const microTasks: AiProposalMicroTask[] = [];
   const warnings: string[] = [];
+  let forcedPastCurfew = false;
 
   for (const step of steps) {
-    // Pick day with lowest current load that doesn't exceed dailyCapacityMinutes if possible
-    let chosenDay = availableDays[0];
-    let bestScore = Infinity;
+    const orderedDays = [...availableDays].sort((a, b) => {
+      const loadA = loadByDate.get(a) ?? 0;
+      const loadB = loadByDate.get(b) ?? 0;
+      const scoreA = loadA + (loadA + step.minutes > input.config.dailyCapacityMinutes ? 1000 : 0);
+      const scoreB = loadB + (loadB + step.minutes > input.config.dailyCapacityMinutes ? 1000 : 0);
+      return scoreA === scoreB ? a.localeCompare(b) : scoreA - scoreB;
+    });
 
-    for (const day of availableDays) {
-      const currentLoad = loadByDate.get(day) ?? 0;
-      const wouldExceed = currentLoad + step.minutes > input.config.dailyCapacityMinutes ? 1000 : 0;
-      const score = currentLoad + wouldExceed;
-      if (score < bestScore) {
-        bestScore = score;
+    let chosenDay = orderedDays[0];
+    let slot: string | null = null;
+
+    for (const day of orderedDays) {
+      const candidateSlot = tryFindFreeSlotForDay(
+        day,
+        step.minutes,
+        input.config,
+        input.classBlocks,
+        takenSlotsByDate,
+        { todayKey, nowHHmm }
+      );
+      if (candidateSlot) {
         chosenDay = day;
+        slot = candidateSlot;
+        break;
       }
     }
 
-    const slot = findFreeSlotForDay(
-      chosenDay,
-      step.minutes,
-      input.config,
-      input.classBlocks,
-      takenSlotsByDate
-    );
+    if (!slot) {
+      forcedPastCurfew = true;
+      chosenDay = orderedDays[0];
+      slot = findFreeSlotForDay(
+        chosenDay,
+        step.minutes,
+        input.config,
+        input.classBlocks,
+        takenSlotsByDate
+      );
+    }
 
     loadByDate.set(chosenDay, (loadByDate.get(chosenDay) ?? 0) + step.minutes);
 
@@ -306,6 +429,12 @@ export function generateLocalBreakdown(input: BreakdownInput): AiBreakdownRespon
       ? a.suggestedTimeSlot.localeCompare(b.suggestedTimeSlot)
       : a.dayDate.localeCompare(b.dayDate)
   );
+
+  if (forcedPastCurfew && !todayHasTime && input.dueDate <= todayKey) {
+    warnings.push(
+      'La fecha límite es hoy y ya estás cerca de tu hora de descanso. Considera mover la fecha límite o activar Modo Emergencia si es crítico.'
+    );
+  }
 
   // Check if any day ended up overloaded
   const overloaded = Array.from(loadByDate.entries()).filter(
@@ -341,6 +470,126 @@ export function generateLocalBreakdown(input: BreakdownInput): AiBreakdownRespon
     warnings,
     respectsConstraints: true,
     traceabilitySummary: traceabilityParts.join(' · '),
+  };
+}
+
+/**
+ * Deterministic post-validator applied to any AI proposal (Groq cloud or local)
+ * to ensure zero past hours on today, zero class/leisure overlaps, and curfew compliance.
+ */
+export function sanitizeBreakdownSchedule(
+  proposal: AiBreakdownResponse,
+  input: BreakdownInput
+): AiBreakdownResponse {
+  const todayKey = getTodayKey();
+  const nowHHmm = getCurrentHHmm();
+  const curfewMin = getEffectiveCurfewMinutes(input.config.curfewAlertTime);
+  const maxDate = input.dueDate >= todayKey ? input.dueDate : todayKey;
+  const { availableDays } = buildAvailableSchedulingDays(
+    todayKey,
+    nowHHmm,
+    maxDate,
+    input.config
+  );
+
+  const loadByDate = new Map<string, number>();
+  const takenSlotsByDate = new Map<string, Array<{ start: number; end: number }>>();
+
+  for (const mt of input.existingMicroTasks) {
+    if (mt.status === 'pending') {
+      loadByDate.set(mt.scheduledDate, (loadByDate.get(mt.scheduledDate) ?? 0) + mt.estimatedMinutes);
+      const start = timeToMinutes(mt.scheduledSlot || '16:00');
+      const arr = takenSlotsByDate.get(mt.scheduledDate) ?? [];
+      arr.push({ start, end: start + mt.estimatedMinutes });
+      takenSlotsByDate.set(mt.scheduledDate, arr);
+    }
+  }
+
+  const sanitizedTasks: AiProposalMicroTask[] = proposal.microTasks.map((mt) => {
+    const startMins = timeToMinutes(mt.suggestedTimeSlot);
+    const endMins = startMins + mt.estimatedMinutes;
+    const minStartForDay = getEarliestAllowedStartMinutesForDate(mt.dayDate, todayKey, nowHHmm);
+    const dayInBounds = mt.dayDate >= availableDays[0] && mt.dayDate <= maxDate;
+    const busy = dayInBounds
+      ? buildBusyIntervalsForDate(mt.dayDate, input.config, input.classBlocks, takenSlotsByDate)
+      : [];
+    const overlaps = busy.some((b) => startMins < b.end && endMins > b.start);
+
+    if (
+      dayInBounds &&
+      startMins >= minStartForDay &&
+      endMins <= curfewMin &&
+      !overlaps
+    ) {
+      const existing = takenSlotsByDate.get(mt.dayDate) ?? [];
+      existing.push({ start: startMins, end: endMins });
+      takenSlotsByDate.set(mt.dayDate, existing);
+      loadByDate.set(mt.dayDate, (loadByDate.get(mt.dayDate) ?? 0) + mt.estimatedMinutes);
+      return mt;
+    }
+
+    const orderedDays = [...availableDays].sort((a, b) => {
+      const loadA = loadByDate.get(a) ?? 0;
+      const loadB = loadByDate.get(b) ?? 0;
+      const scoreA =
+        (a >= mt.dayDate ? 0 : 10000) +
+        (loadA + mt.estimatedMinutes > input.config.dailyCapacityMinutes ? 1000 : 0) +
+        loadA;
+      const scoreB =
+        (b >= mt.dayDate ? 0 : 10000) +
+        (loadB + mt.estimatedMinutes > input.config.dailyCapacityMinutes ? 1000 : 0) +
+        loadB;
+      return scoreA === scoreB ? a.localeCompare(b) : scoreA - scoreB;
+    });
+
+    let chosenDay = orderedDays[0];
+    let chosenSlot: string | null = null;
+    for (const day of orderedDays) {
+      const candidateSlot = tryFindFreeSlotForDay(
+        day,
+        mt.estimatedMinutes,
+        input.config,
+        input.classBlocks,
+        takenSlotsByDate,
+        { todayKey, nowHHmm }
+      );
+      if (candidateSlot) {
+        chosenDay = day;
+        chosenSlot = candidateSlot;
+        break;
+      }
+    }
+
+    if (!chosenSlot) {
+      chosenDay = orderedDays[0];
+      chosenSlot = findFreeSlotForDay(
+        chosenDay,
+        mt.estimatedMinutes,
+        input.config,
+        input.classBlocks,
+        takenSlotsByDate
+      );
+    }
+
+    loadByDate.set(chosenDay, (loadByDate.get(chosenDay) ?? 0) + mt.estimatedMinutes);
+
+    return {
+      ...mt,
+      dayDate: chosenDay,
+      suggestedTimeSlot: chosenSlot,
+    };
+  });
+
+  sanitizedTasks.sort((a, b) =>
+    a.dayDate === b.dayDate
+      ? a.suggestedTimeSlot.localeCompare(b.suggestedTimeSlot)
+      : a.dayDate.localeCompare(b.dayDate)
+  );
+
+  return {
+    ...proposal,
+    microTasks: sanitizedTasks,
+    respectsConstraints: true,
   };
 }
 

@@ -36,7 +36,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-dvh w-full bg-[#EAEDFF]/60 flex justify-center">
       <div className="relative flex min-h-dvh w-full max-w-[430px] flex-col bg-[#FAF8FF] shadow-[0_0_40px_rgba(19,27,46,0.08)]">
         {/* Compact PWA status & Lab bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#E5E7F3]/80 bg-[#FAF8FF]/92 px-4 py-2 backdrop-blur-md">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#E5E7F3]/80 bg-[#FAF8FF]/92 px-4 pt-[calc(8px+env(safe-area-inset-top,0px))] pb-2 backdrop-blur-md">
           <div className="flex items-center gap-2">
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${

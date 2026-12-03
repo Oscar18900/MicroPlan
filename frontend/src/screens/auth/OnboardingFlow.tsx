@@ -375,7 +375,7 @@ export function OnboardingFlow() {
 
   return (
     <div className="min-h-dvh w-full bg-[#EAEDFF]/60 flex justify-center">
-      <div className="flex min-h-dvh w-full max-w-[430px] flex-col bg-[#FAF8FF] px-5 py-6 shadow-[0_0_40px_rgba(19,27,46,0.08)]">
+      <div className="flex min-h-dvh w-full max-w-[430px] flex-col bg-[#FAF8FF] px-5 pt-[calc(24px+env(safe-area-inset-top,0px))] pb-6 shadow-[0_0_40px_rgba(19,27,46,0.08)]">
         {/* Top Onboarding Header (01.3 - 01.6) */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between text-xs font-semibold text-[#434655]">
